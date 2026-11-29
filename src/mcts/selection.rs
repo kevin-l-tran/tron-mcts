@@ -1,6 +1,9 @@
-use rand::rngs::ChaCha8Rng;
+use rand::{RngExt, rngs::ChaCha8Rng, seq::SliceRandom};
 
-use crate::mcts::node::{ActionStats, JointAction};
+use crate::{
+    engine::action::Action,
+    mcts::node::{ActionStats, JointAction},
+};
 
 pub struct PlayerPreferences {
     pub ucb_scores: [f64; 3],
@@ -46,6 +49,7 @@ impl SelectionPolicy for DecoupledUcb {
 
         for action_stat in action_stats {
             let Some(action_stat) = action_stat else {
+                // dead players have no action stat
                 preferences.push(None);
                 continue;
             };
@@ -94,7 +98,45 @@ impl SelectionPolicy for DecoupledUcb {
     }
 
     fn select_joint_action(&self, preferences: &Preferences, rng: &mut ChaCha8Rng) -> JointAction {
-        todo!()
+        let mut joint_action = Vec::with_capacity(preferences.len());
+
+        for preference in preferences {
+            let Some(preference) = preference else {
+                // dead players have no preference
+                joint_action.push(None);
+                continue;
+            };
+
+            // 1. calculate max UCB score
+            let max_ucb_score = preference
+                .ucb_scores
+                .into_iter()
+                .reduce(f64::max)
+                .unwrap_or(0.);
+
+            let mut selected_idx = None;
+            let mut tie_count = 0.0;
+
+            // 2. use reservoir sampling to select a random index with the largest UCB score
+            for (idx, score) in preference.ucb_scores.iter().enumerate() {
+                if *score < max_ucb_score {
+                    continue;
+                } else {
+                    tie_count += 1.0;
+
+                    if selected_idx.is_none() {
+                        selected_idx = Some(idx);
+                    } else if rng.random_range(0.0..=1.0) < 1.0 / tie_count {
+                        selected_idx = Some(idx);
+                    }
+                }
+            }
+
+            // 3. push the action with the corresponding selected index
+            joint_action.push(Some(Action::VALUES[selected_idx.unwrap()]));
+        }
+
+        joint_action
     }
 
     fn select_existing_child(
@@ -225,6 +267,153 @@ mod tests {
                 assert!(p[0].is_none());
                 assert!(p[1].is_some());
                 assert!(p[2].is_none());
+            }
+        }
+
+        mod select_joint_action {
+            use rand::SeedableRng;
+
+            use super::*;
+
+            fn preferences(scores: [f64; 3]) -> Option<PlayerPreferences> {
+                Some(PlayerPreferences {
+                    ucb_scores: scores,
+                    probabilities: [1.0 / 3.0; 3],
+                })
+            }
+
+            #[test]
+            fn selects_highest_ucb_action() {
+                let selector = DecoupledUcb::default();
+                let mut rng = ChaCha8Rng::seed_from_u64(42);
+
+                let prefs = vec![preferences([0.5, 0.9, 0.7])];
+
+                let result = selector.select_joint_action(&prefs, &mut rng);
+
+                assert_eq!(result, vec![Some(Action::VALUES[1])]);
+            }
+
+            #[test]
+            fn selects_actions_independently() {
+                let selector = DecoupledUcb::default();
+                let mut rng = ChaCha8Rng::seed_from_u64(42);
+
+                let prefs = vec![
+                    preferences([0.9, 0.5, 0.2]),
+                    preferences([0.1, 0.8, 0.3]),
+                    preferences([0.4, 0.5, 0.9]),
+                ];
+
+                let result = selector.select_joint_action(&prefs, &mut rng);
+
+                assert_eq!(
+                    result,
+                    vec![
+                        Some(Action::VALUES[0]),
+                        Some(Action::VALUES[1]),
+                        Some(Action::VALUES[2]),
+                    ]
+                );
+            }
+
+            #[test]
+            fn preserves_dead_players() {
+                let selector = DecoupledUcb::default();
+                let mut rng = ChaCha8Rng::seed_from_u64(42);
+
+                let prefs = vec![
+                    preferences([0.9, 0.5, 0.2]),
+                    None,
+                    preferences([0.1, 0.8, 0.3]),
+                ];
+
+                let result = selector.select_joint_action(&prefs, &mut rng);
+
+                assert_eq!(
+                    result,
+                    vec![Some(Action::VALUES[0]), None, Some(Action::VALUES[1]),]
+                );
+            }
+
+            #[test]
+            fn prioritizes_unvisited_actions() {
+                let selector = DecoupledUcb::default();
+                let mut rng = ChaCha8Rng::seed_from_u64(42);
+
+                let prefs = vec![preferences([0.9, f64::INFINITY, 0.5])];
+
+                for _ in 0..100 {
+                    let result = selector.select_joint_action(&prefs, &mut rng);
+                    assert_eq!(result, vec![Some(Action::VALUES[1])]);
+                }
+            }
+
+            #[test]
+            fn randomly_breaks_ties() {
+                let selector = DecoupledUcb::default();
+                let mut rng = ChaCha8Rng::seed_from_u64(42);
+
+                let prefs = vec![preferences([1.0, 1.0, 0.5])];
+
+                let mut counts = [0; 3];
+
+                for _ in 0..1000 {
+                    let result = selector.select_joint_action(&prefs, &mut rng);
+
+                    let index = Action::VALUES
+                        .iter()
+                        .position(|action| Some(*action) == result[0])
+                        .unwrap();
+
+                    counts[index] += 1;
+                }
+
+                assert!(counts[0] > 0);
+                assert!(counts[1] > 0);
+                assert_eq!(counts[2], 0);
+            }
+
+            #[test]
+            fn all_tied_actions_are_sampled_uniformly() {
+                let selector = DecoupledUcb::default();
+                let mut rng = ChaCha8Rng::seed_from_u64(42);
+
+                let prefs = vec![preferences([f64::INFINITY, f64::INFINITY, f64::INFINITY])];
+
+                let mut counts = [0i32; 3];
+
+                for _ in 0..3000 {
+                    let result = selector.select_joint_action(&prefs, &mut rng);
+
+                    let index = Action::VALUES
+                        .iter()
+                        .position(|action| Some(*action) == result[0])
+                        .unwrap();
+
+                    counts[index] += 1;
+                }
+
+                for count in counts {
+                    assert!((count - 1000).abs() < 150);
+                }
+            }
+
+            #[test]
+            fn selection_is_reproducible_with_same_seed() {
+                let selector = DecoupledUcb::default();
+
+                let prefs = vec![preferences([1.0, 1.0, 1.0]), preferences([0.5, 0.5, 0.1])];
+
+                let mut rng1 = ChaCha8Rng::seed_from_u64(42);
+                let mut rng2 = ChaCha8Rng::seed_from_u64(42);
+
+                for _ in 0..100 {
+                    let a = selector.select_joint_action(&prefs, &mut rng1);
+                    let b = selector.select_joint_action(&prefs, &mut rng2);
+
+                    assert_eq!(a, b);
+                }
             }
         }
     }
