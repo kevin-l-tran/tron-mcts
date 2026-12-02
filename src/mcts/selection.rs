@@ -1,4 +1,4 @@
-use rand::{RngExt, rngs::ChaCha8Rng, seq::SliceRandom};
+use rand::{RngExt, rngs::ChaCha8Rng};
 
 use crate::{
     engine::action::Action,
@@ -145,7 +145,47 @@ impl SelectionPolicy for DecoupledUcb {
         expanded_actions: &[&JointAction],
         rng: &mut ChaCha8Rng,
     ) -> usize {
-        todo!()
+        // contains the product of the probabilities of each joint action in expanded actions
+        let mut action_weights = Vec::with_capacity(expanded_actions.len());
+        // contains the sum of all action weights
+        let mut total_weight = 0.0;
+
+        for expanded_action in expanded_actions.iter() {
+            let mut action_weight = 1.0;
+
+            for (id, action) in expanded_action.iter().enumerate() {
+                let Some(action) = action else {
+                    continue;
+                };
+
+                let action_idx = action.value_index();
+                let probability = preferences[id]
+                    .as_ref()
+                    .expect("expected preference to exist")
+                    .probabilities[action_idx];
+
+                action_weight *= probability;
+            }
+
+            total_weight += action_weight;
+            action_weights.push(action_weight);
+        }
+
+        // process weights to make it suitable for random selection
+        for i in 1..action_weights.len() {
+            action_weights[i] += action_weights[i - 1];
+        }
+
+        let random_value = rng.random_range(0.0..=total_weight);
+
+        for (id, action_weight) in action_weights.iter().enumerate() {
+            if random_value <= *action_weight {
+                return id;
+            }
+        }
+
+        // the last action weight should equal the total weight so an id should always be found
+        panic!("no valid id found");
     }
 }
 
@@ -411,6 +451,131 @@ mod tests {
                 for _ in 0..100 {
                     let a = selector.select_joint_action(&prefs, &mut rng1);
                     let b = selector.select_joint_action(&prefs, &mut rng2);
+
+                    assert_eq!(a, b);
+                }
+            }
+        }
+
+        pub mod select_existing_child {
+            use super::*;
+            use crate::engine::action::Action;
+            use rand::SeedableRng;
+
+            fn prefs(probabilities: [f64; 3]) -> Option<PlayerPreferences> {
+                Some(PlayerPreferences {
+                    ucb_scores: [0.0; 3],
+                    probabilities,
+                })
+            }
+
+            #[test]
+            fn selects_only_expanded_child() {
+                let selector = DecoupledUcb::default();
+                let mut rng = ChaCha8Rng::seed_from_u64(42);
+
+                let preferences = vec![prefs([1.0, 0.0, 0.0])];
+                let action = vec![Some(Action::VALUES[0])];
+                let expanded = vec![&action];
+
+                for _ in 0..100 {
+                    assert_eq!(
+                        selector.select_existing_child(&preferences, &expanded, &mut rng),
+                        0
+                    );
+                }
+            }
+
+            #[test]
+            fn never_selects_zero_weight_child() {
+                let selector = DecoupledUcb::default();
+                let mut rng = ChaCha8Rng::seed_from_u64(42);
+
+                let preferences = vec![prefs([1.0, 0.0, 0.0])];
+
+                let actions = [vec![Some(Action::VALUES[1])], vec![Some(Action::VALUES[0])]];
+                let expanded: Vec<&JointAction> = actions.iter().collect();
+
+                for _ in 0..100 {
+                    assert_eq!(
+                        selector.select_existing_child(&preferences, &expanded, &mut rng),
+                        1
+                    );
+                }
+            }
+
+            #[test]
+            fn samples_according_to_product_weights() {
+                let selector = DecoupledUcb::default();
+                let mut rng = ChaCha8Rng::seed_from_u64(42);
+
+                let preferences = vec![prefs([0.8, 0.2, 0.0]), prefs([0.75, 0.25, 0.0])];
+
+                let actions = [
+                    vec![Some(Action::VALUES[0]), Some(Action::VALUES[0])],
+                    vec![Some(Action::VALUES[1]), Some(Action::VALUES[0])],
+                    vec![Some(Action::VALUES[0]), Some(Action::VALUES[1])],
+                ];
+                let expanded: Vec<&JointAction> = actions.iter().collect();
+
+                // Raw weights: 0.60, 0.15, 0.20
+                let expected = [0.60 / 0.95, 0.15 / 0.95, 0.20 / 0.95];
+
+                let mut counts = [0usize; 3];
+                let samples = 10_000;
+
+                for _ in 0..samples {
+                    let index = selector.select_existing_child(&preferences, &expanded, &mut rng);
+                    counts[index] += 1;
+                }
+
+                for i in 0..3 {
+                    let observed = counts[i] as f64 / samples as f64;
+                    assert!(
+                        (observed - expected[i]).abs() < 0.03,
+                        "index {i}: expected {}, got {observed}",
+                        expected[i]
+                    );
+                }
+            }
+
+            #[test]
+            fn ignores_eliminated_players() {
+                let selector = DecoupledUcb::default();
+                let mut rng = ChaCha8Rng::seed_from_u64(42);
+
+                let preferences = vec![prefs([1.0, 0.0, 0.0]), None, prefs([0.0, 1.0, 0.0])];
+
+                let action = vec![Some(Action::VALUES[0]), None, Some(Action::VALUES[1])];
+                let expanded = vec![&action];
+
+                for _ in 0..100 {
+                    assert_eq!(
+                        selector.select_existing_child(&preferences, &expanded, &mut rng),
+                        0
+                    );
+                }
+            }
+
+            #[test]
+            fn selection_is_reproducible() {
+                let selector = DecoupledUcb::default();
+
+                let preferences = vec![prefs([0.5, 0.3, 0.2])];
+
+                let actions = [
+                    vec![Some(Action::VALUES[0])],
+                    vec![Some(Action::VALUES[1])],
+                    vec![Some(Action::VALUES[2])],
+                ];
+                let expanded: Vec<&JointAction> = actions.iter().collect();
+
+                let mut rng1 = ChaCha8Rng::seed_from_u64(42);
+                let mut rng2 = ChaCha8Rng::seed_from_u64(42);
+
+                for _ in 0..100 {
+                    let a = selector.select_existing_child(&preferences, &expanded, &mut rng1);
+                    let b = selector.select_existing_child(&preferences, &expanded, &mut rng2);
 
                     assert_eq!(a, b);
                 }
