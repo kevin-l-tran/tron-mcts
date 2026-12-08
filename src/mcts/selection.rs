@@ -144,7 +144,7 @@ impl SelectionPolicy for DecoupledUcb {
         preferences: &Preferences,
         expanded_actions: &[&JointAction],
         rng: &mut ChaCha8Rng,
-    ) -> usize {
+    ) -> usize { // returns an index of expanded_actions, not the global NodeId
         // contains the product of the probabilities of each joint action in expanded actions
         let mut action_weights = Vec::with_capacity(expanded_actions.len());
         // contains the sum of all action weights

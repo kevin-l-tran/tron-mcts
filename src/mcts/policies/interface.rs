@@ -13,7 +13,13 @@ pub enum TreeDecision {
 pub trait TreePolicy {
     fn initialize(&mut self, root_state: &GameState, player_id: usize);
 
-    fn choose(&mut self, tree: &SearchTree, node_id: NodeId, rng: &mut ChaCha8Rng) -> TreeDecision;
+    fn choose(
+        &mut self,
+        tree: &SearchTree,
+        node_id: NodeId,
+        current_state: &GameState,
+        rng: &mut ChaCha8Rng,
+    ) -> TreeDecision;
 
     fn observe_root(&mut self, joint_action: &JointAction, reward_vector: &[f64]);
 }

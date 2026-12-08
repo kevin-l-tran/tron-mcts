@@ -8,8 +8,8 @@ pub trait WideningPolicy {
 }
 
 pub struct ProgressiveWidening {
-    widening_coeff: f64,
-    widening_exp: f64,
+    pub widening_coeff: f64,
+    pub widening_exp: f64,
 }
 
 impl WideningPolicy for ProgressiveWidening {
