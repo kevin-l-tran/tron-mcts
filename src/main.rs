@@ -11,7 +11,7 @@ use rand::{SeedableRng, rngs::ChaCha8Rng};
 use tron_mcts::{
     agents::{
         interface::{Agent, AgentContext, SearchBudget},
-        voronoi::VoronoiAgent,
+        simple::SimpleAgent,
     },
     engine::generate::{ArenaConfig, SpawnConfig, generate_arena, generate_spawns},
     runner::{
@@ -60,7 +60,7 @@ fn start_demo_match() -> (Replay, Receiver<MatchEvent>) {
 
     thread::spawn(move || {
         let agents: Vec<Box<dyn Agent>> = (0..t_spawns.len())
-            .map(|_| Box::new(VoronoiAgent) as Box<dyn Agent>)
+            .map(|_| Box::new(SimpleAgent) as Box<dyn Agent>)
             .collect();
 
         let mut match_runner = MatchRunner::new(
