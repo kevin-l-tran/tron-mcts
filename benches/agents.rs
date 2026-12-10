@@ -73,7 +73,7 @@ fn simple(bencher: Bencher, case: (usize, usize)) {
     bench_agent(bencher, case, SearchBudget::Simulations(0), || SimpleAgent);
 }
 
-#[divan::bench(args = [(2, 40), (4, 56), (8, 80), (12, 100)])]
+#[divan::bench(args = [(2, 40), (4, 56), (8, 80), (12, 100)], items_count = WORK_BUDGET)]
 fn duct_mcts(bencher: Bencher, case: (usize, usize)) {
     bench_agent(
         bencher,
