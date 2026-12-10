@@ -24,9 +24,10 @@ impl RolloutEvaluator for SimpleRollout {
     fn evaluate(&self, state: &GameState, rng: &mut ChaCha8Rng) -> Vec<f64> {
         let mut temp_state = state.clone();
 
-        while !temp_state.is_terminal() {
-            let mut actions = Vec::with_capacity(temp_state.players.len());
+        // initialize actions once and overwrite in the loop to prevent allocation overhead
+        let mut actions = Vec::with_capacity(temp_state.players.len());
 
+        while !temp_state.is_terminal() {
             for (player_id, _) in temp_state.players.iter().enumerate() {
                 let action = simple_select_action(&temp_state, player_id, rng);
                 actions.push(action);
@@ -35,6 +36,8 @@ impl RolloutEvaluator for SimpleRollout {
             temp_state
                 .step(&actions)
                 .expect("rollout simulation shouldn't fail");
+
+            actions.clear();
         }
 
         calculate_rewards(&temp_state.outcome().expect("game state should be terminal"))

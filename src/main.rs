@@ -10,15 +10,11 @@ use std::{
 use rand::{SeedableRng, rngs::ChaCha8Rng};
 use tron_mcts::{
     agents::{
-        interface::{Agent, AgentContext, SearchBudget},
-        simple::SimpleAgent,
-    },
-    engine::generate::{ArenaConfig, SpawnConfig, generate_arena, generate_spawns},
-    runner::{
+        duct_mcts::DuctMctsAgent, interface::{Agent, AgentContext, SearchBudget}, simple::SimpleAgent,
+    }, engine::generate::{ArenaConfig, SpawnConfig, generate_arena, generate_spawns}, runner::{
         match_runner::{MatchRunner, RunConfig},
         replay::Replay,
-    },
-    visualizer::{app::MatchEvent, run},
+    }, visualizer::{app::MatchEvent, run},
 };
 
 fn start_demo_match() -> (Replay, Receiver<MatchEvent>) {
@@ -60,7 +56,7 @@ fn start_demo_match() -> (Replay, Receiver<MatchEvent>) {
 
     thread::spawn(move || {
         let agents: Vec<Box<dyn Agent>> = (0..t_spawns.len())
-            .map(|_| Box::new(SimpleAgent) as Box<dyn Agent>)
+            .map(|_| Box::new(DuctMctsAgent::new()) as Box<dyn Agent>)
             .collect();
 
         let mut match_runner = MatchRunner::new(

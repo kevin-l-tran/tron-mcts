@@ -22,7 +22,7 @@ pub struct DuctMctsAgent {
 impl DuctMctsAgent {
     pub fn new() -> DuctMctsAgent {
         let tree_policy = AdaptiveTreePolicy {
-            widening_threshold: 3usize.pow(3), // 3 living players; 81 joint actions
+            widening_threshold: 3usize.pow(3).pow(3), // 3 living players; 81 joint actions
             unrestricted_policy: DuctTreePolicy {
                 selection: DecoupledUcb::default(),
             },

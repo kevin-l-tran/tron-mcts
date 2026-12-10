@@ -17,3 +17,15 @@ harness = false
 [[bench]]
 name = "engine"
 harness = false
+
+[[bench]]
+name = "agents"
+harness = false
+
+[[bench]]
+name = "mcts"
+harness = false
+
+[[bench]]
+name = "algorithms"
+harness = false
