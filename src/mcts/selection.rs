@@ -29,6 +29,7 @@ pub trait SelectionPolicy {
     ) -> usize; // index of chosen action from expanded_actions
 }
 
+#[derive(Clone, Copy, Debug)]
 pub struct DecoupledUcb {
     pub epsilon: f64,
 }

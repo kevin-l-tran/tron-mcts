@@ -24,7 +24,7 @@ where
     pub rollout_evaluator: R,
     pub root_state: GameState,
     pub player_id: usize,
-    pub rng: ChaCha8Rng,
+    pub simulation_count: usize,
 }
 
 impl<T: TreePolicy, R: RolloutEvaluator> SearchController<T, R> {
@@ -33,7 +33,6 @@ impl<T: TreePolicy, R: RolloutEvaluator> SearchController<T, R> {
         player_id: usize,
         mut tree_policy: T,
         rollout_evaluator: R,
-        rng: ChaCha8Rng,
     ) -> SearchController<T, R> {
         let tree = SearchTree::new(game_state);
         let root_state = game_state.clone();
@@ -46,18 +45,19 @@ impl<T: TreePolicy, R: RolloutEvaluator> SearchController<T, R> {
             rollout_evaluator,
             root_state,
             player_id,
-            rng,
+            simulation_count: 0,
         }
     }
 
-    pub fn search(&mut self, budget: &SearchBudget) {
+    pub fn search(&mut self, budget: &SearchBudget, rng: &mut ChaCha8Rng) {
         match budget {
             SearchBudget::Simulations(max_simulations) => {
                 let mut simulations = 0;
 
                 while simulations < *max_simulations {
-                    self.iterate();
+                    self.iterate(rng);
                     simulations += 1;
+                    self.simulation_count += 1;
                 }
             }
 
@@ -65,13 +65,13 @@ impl<T: TreePolicy, R: RolloutEvaluator> SearchController<T, R> {
                 let start = Instant::now();
 
                 while start.elapsed() < *max_time {
-                    self.iterate();
+                    self.iterate(rng);
                 }
             }
         }
     }
 
-    pub fn best_action(&mut self) -> Option<Action> {
+    pub fn best_action(&mut self, rng: &mut ChaCha8Rng) -> Option<Action> {
         let root_node = &self.tree.nodes[self.tree.root as usize];
         let stats = root_node.action_stats[self.player_id];
 
@@ -106,10 +106,10 @@ impl<T: TreePolicy, R: RolloutEvaluator> SearchController<T, R> {
             .safe_actions(self.player_id)
             .expect("player id should be valid");
 
-        return safe_actions.choose(&mut self.rng).copied();
+        return safe_actions.choose(rng).copied();
     }
 
-    fn iterate(&mut self) {
+    fn iterate(&mut self, rng: &mut ChaCha8Rng) {
         let mut working_state = self.root_state.clone();
         let mut current_node_id = self.tree.root;
 
@@ -120,7 +120,7 @@ impl<T: TreePolicy, R: RolloutEvaluator> SearchController<T, R> {
         while !working_state.is_terminal() {
             let decision =
                 self.tree_policy
-                    .choose(&self.tree, current_node_id, &working_state, &mut self.rng);
+                    .choose(&self.tree, current_node_id, &working_state, rng);
 
             match decision {
                 TreeDecision::Traverse { edge_id } => {
@@ -161,9 +161,7 @@ impl<T: TreePolicy, R: RolloutEvaluator> SearchController<T, R> {
         }
 
         // 2. use rollout evaluator to compute rewards
-        let rewards = self
-            .rollout_evaluator
-            .evaluate(&working_state, &mut self.rng);
+        let rewards = self.rollout_evaluator.evaluate(&working_state, rng);
 
         // 3. increment leaf node visit count
         self.tree.nodes[current_node_id as usize].visit();
@@ -311,13 +309,7 @@ mod tests {
     }
 
     fn controller(state: &GameState) -> SearchController<ScriptedPolicy, MockRollout> {
-        SearchController::initialize(
-            state,
-            0,
-            ScriptedPolicy::default(),
-            MockRollout::default(),
-            ChaCha8Rng::seed_from_u64(1234),
-        )
+        SearchController::initialize(state, 0, ScriptedPolicy::default(), MockRollout::default())
     }
 
     // Assert both the selected action and all unselected actions.
@@ -357,6 +349,7 @@ mod tests {
 
         #[test]
         fn iterate_expands_one_child_and_backs_up_rewards() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let state = three_player_state();
             let action = vec![
                 Some(Action::Right),
@@ -385,7 +378,7 @@ mod tests {
                 .borrow_mut()
                 .push_back((leaf, rewards.clone()));
 
-            search.iterate();
+            search.iterate(&mut rng);
 
             assert_eq!(search.tree.nodes.len(), 2);
             assert_eq!(search.tree.edges.len(), 1);
@@ -415,6 +408,7 @@ mod tests {
 
         #[test]
         fn iterate_reuses_existing_edge_and_updates_all_ancestors() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let state = three_player_state();
             let first = vec![
                 Some(Action::Right),
@@ -453,8 +447,8 @@ mod tests {
                 (leaf, second_rewards.clone()),
             ]);
 
-            search.iterate();
-            search.iterate();
+            search.iterate(&mut rng);
+            search.iterate(&mut rng);
 
             assert_eq!(search.tree.nodes.len(), 3);
             assert_eq!(search.tree.edges.len(), 2);
@@ -490,6 +484,7 @@ mod tests {
 
         #[test]
         fn iterate_stops_when_traversing_to_terminal_child() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let initial = forced_turn_state();
             let straight = vec![Some(Action::Straight), Some(Action::Straight)];
             let state = successor(&initial, &straight);
@@ -515,8 +510,8 @@ mod tests {
                 (terminal, rewards.clone()),
             ]);
 
-            search.iterate();
-            search.iterate();
+            search.iterate(&mut rng);
+            search.iterate(&mut rng);
 
             assert_eq!(search.tree.nodes.len(), 2);
             assert_eq!(search.tree.edges.len(), 1);
@@ -535,6 +530,7 @@ mod tests {
 
         #[test]
         fn iterate_terminal_root_does_not_choose_or_observe() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let initial = forced_turn_state();
             let state = successor(
                 &initial,
@@ -551,7 +547,7 @@ mod tests {
                 .push_back((terminal.clone(), vec![1.0, 0.0]));
 
             // No scripted decisions: any choose() call would panic.
-            search.iterate();
+            search.iterate(&mut rng);
 
             assert_eq!(search.tree.nodes.len(), 1);
             assert!(search.tree.edges.is_empty());
@@ -564,6 +560,7 @@ mod tests {
 
         #[test]
         fn iterate_records_default_straight_for_living_player() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let initial = forced_turn_state();
             let state = successor(
                 &initial,
@@ -589,13 +586,14 @@ mod tests {
                 .borrow_mut()
                 .push_back((terminal, vec![1.0, 0.0]));
 
-            search.iterate();
+            search.iterate(&mut rng);
 
             assert_player_stats(&search.tree.nodes[0], 1, Action::Straight, 1, 0.0, 0.0);
         }
 
         #[test]
         fn iterate_sets_correct_incoming_edge_for_second_root_child() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let state = three_player_state();
             let first = vec![
                 Some(Action::Right),
@@ -632,8 +630,8 @@ mod tests {
                 (second_leaf, vec![0.5, 0.0, 1.0]),
             ]);
 
-            search.iterate();
-            search.iterate();
+            search.iterate(&mut rng);
+            search.iterate(&mut rng);
 
             assert_eq!(search.tree.nodes[0].outgoing_edges, vec![0, 1]);
             assert_eq!(search.tree.nodes[1].parent_edge, Some(0));
@@ -652,7 +650,6 @@ mod tests {
                 2,
                 ScriptedPolicy::default(),
                 MockRollout::default(),
-                ChaCha8Rng::seed_from_u64(1234),
             );
 
             assert_eq!(search.tree_policy.initializations, vec![(state, 2)]);
@@ -715,11 +712,12 @@ mod tests {
 
         #[test]
         fn zero_simulation_budget_does_not_iterate() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let state = three_player_state();
             let mut search = controller(&state);
 
             // Empty mock queues panic if a policy or evaluator is called.
-            search.search(&SearchBudget::Simulations(0));
+            search.search(&SearchBudget::Simulations(0), &mut rng);
 
             assert_eq!(search.tree.nodes.len(), 1);
             assert!(search.tree.edges.is_empty());
@@ -731,10 +729,11 @@ mod tests {
 
         #[test]
         fn zero_time_budget_does_not_iterate() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let state = three_player_state();
             let mut search = controller(&state);
 
-            search.search(&SearchBudget::Time(Duration::ZERO));
+            search.search(&SearchBudget::Time(Duration::ZERO), &mut rng);
 
             assert_eq!(search.tree.nodes.len(), 1);
             assert!(search.tree.edges.is_empty());
@@ -746,6 +745,7 @@ mod tests {
 
         #[test]
         fn runs_exact_simulation_budget_and_preserves_tree_between_calls() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let initial = forced_turn_state();
             let state = successor(
                 &initial,
@@ -780,7 +780,7 @@ mod tests {
                     .push_back((terminal.clone(), rewards.clone()));
             }
 
-            search.search(&SearchBudget::Simulations(2));
+            search.search(&SearchBudget::Simulations(2), &mut rng);
 
             assert_eq!(search.tree.nodes.len(), 2);
             assert_eq!(search.tree.edges.len(), 1);
@@ -790,7 +790,7 @@ mod tests {
             assert_eq!(search.tree_policy.decisions.len(), 1);
             assert_eq!(search.rollout_evaluator.evaluations.borrow().len(), 1);
 
-            search.search(&SearchBudget::Simulations(1));
+            search.search(&SearchBudget::Simulations(1), &mut rng);
 
             assert_eq!(search.tree.nodes.len(), 2);
             assert_eq!(search.tree.edges.len(), 1);
@@ -812,6 +812,7 @@ mod tests {
 
         #[test]
         fn selects_highest_mean_not_highest_visit_count_or_reward_sum() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let mut search = controller(&three_player_state());
             let stats = search.tree.nodes[0].action_stats[0].as_mut().unwrap();
 
@@ -821,30 +822,33 @@ mod tests {
             stats[1].observe(1.0);
             stats[2].observe(0.75);
 
-            assert_eq!(search.best_action(), Some(Action::VALUES[1]));
+            assert_eq!(search.best_action(&mut rng), Some(Action::VALUES[1]));
         }
 
         #[test]
         fn preserves_original_action_index_when_only_one_action_is_visited() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let mut search = controller(&three_player_state());
             let stats = search.tree.nodes[0].action_stats[0].as_mut().unwrap();
             stats[2].observe(0.5);
 
-            assert_eq!(search.best_action(), Some(Action::VALUES[2]));
+            assert_eq!(search.best_action(&mut rng), Some(Action::VALUES[2]));
         }
 
         #[test]
         fn preserves_action_indices_when_middle_action_is_unvisited() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let mut search = controller(&three_player_state());
             let stats = search.tree.nodes[0].action_stats[0].as_mut().unwrap();
             stats[0].observe(0.5);
             stats[2].observe(1.0);
 
-            assert_eq!(search.best_action(), Some(Action::VALUES[2]));
+            assert_eq!(search.best_action(&mut rng), Some(Action::VALUES[2]));
         }
 
         #[test]
         fn selects_visited_zero_reward_action_instead_of_fallback() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let state = forced_turn_state();
             let mut search = controller(&state);
             let safe_actions = state.safe_actions(0).unwrap();
@@ -855,18 +859,18 @@ mod tests {
             // Ensure the sampled action is not the only safe fallback action.
             stats[Action::Left.value_index()].observe(0.0);
 
-            assert_eq!(search.best_action(), Some(Action::Left));
+            assert_eq!(search.best_action(&mut rng), Some(Action::Left));
         }
 
         #[test]
         fn uses_controlled_players_statistics() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let state = three_player_state();
             let mut search = SearchController::initialize(
                 &state,
                 2,
                 ScriptedPolicy::default(),
                 MockRollout::default(),
-                ChaCha8Rng::seed_from_u64(1234),
             );
             let root = &mut search.tree.nodes[0];
             for stat in root.action_stats[0].as_mut().unwrap() {
@@ -878,29 +882,31 @@ mod tests {
             }
             root.action_stats[2].as_mut().unwrap()[2].observe(1.0);
 
-            assert_eq!(search.best_action(), Some(Action::VALUES[2]));
+            assert_eq!(search.best_action(&mut rng), Some(Action::VALUES[2]));
         }
 
         #[test]
         fn returns_last_maximum_when_visited_means_are_tied() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let mut search = controller(&three_player_state());
             let stats = search.tree.nodes[0].action_stats[0].as_mut().unwrap();
             stats[0].observe(1.0);
             stats[1].observe(1.0);
             stats[2].observe(0.5);
 
-            assert_eq!(search.best_action(), Some(Action::VALUES[1]));
+            assert_eq!(search.best_action(&mut rng), Some(Action::VALUES[1]));
         }
 
         #[test]
         fn falls_back_to_only_safe_action_when_no_actions_are_visited() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let state = forced_turn_state();
             let mut search = controller(&state);
             let safe_actions = state.safe_actions(0).unwrap();
             assert_eq!(safe_actions.len(), 1);
             assert_eq!(safe_actions[0], Action::Straight);
 
-            assert_eq!(search.best_action(), Some(Action::Straight));
+            assert_eq!(search.best_action(&mut rng), Some(Action::Straight));
         }
 
         #[test]
@@ -911,15 +917,19 @@ mod tests {
             let mut first = controller(&state);
             let mut second = controller(&state);
 
+            let mut first_rng = ChaCha8Rng::seed_from_u64(1234);
+            let mut second_rng = ChaCha8Rng::seed_from_u64(1234);
+
             for _ in 0..10 {
-                let action = first.best_action().unwrap();
+                let action = first.best_action(&mut first_rng).unwrap();
                 assert!(safe_actions.contains(&action));
-                assert_eq!(second.best_action(), Some(action));
+                assert_eq!(second.best_action(&mut second_rng), Some(action));
             }
         }
 
         #[test]
         fn returns_none_for_eliminated_player() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let initial = three_player_state();
             let state = successor(
                 &initial,
@@ -934,15 +944,15 @@ mod tests {
                 1,
                 ScriptedPolicy::default(),
                 MockRollout::default(),
-                ChaCha8Rng::seed_from_u64(1234),
             );
             assert!(search.tree.nodes[0].action_stats[1].is_none());
 
-            assert_eq!(search.best_action(), None);
+            assert_eq!(search.best_action(&mut rng), None);
         }
 
         #[test]
         fn returns_none_when_unvisited_living_player_has_no_safe_action() {
+            let mut rng = ChaCha8Rng::seed_from_u64(1234);
             let initial = forced_turn_state();
             let state = successor(
                 &initial,
@@ -956,10 +966,9 @@ mod tests {
                 1,
                 ScriptedPolicy::default(),
                 MockRollout::default(),
-                ChaCha8Rng::seed_from_u64(1234),
             );
 
-            assert_eq!(search.best_action(), None);
+            assert_eq!(search.best_action(&mut rng), None);
         }
     }
 }

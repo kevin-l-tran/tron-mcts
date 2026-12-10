@@ -8,6 +8,7 @@ use crate::{
     },
 };
 
+#[derive(Clone, Copy, Debug)]
 pub struct AdaptiveTreePolicy<A, B>
 where
     A: TreePolicy,

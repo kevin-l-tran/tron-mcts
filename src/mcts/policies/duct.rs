@@ -9,6 +9,7 @@ use crate::{
     },
 };
 
+#[derive(Clone, Copy, Debug)]
 pub struct DuctTreePolicy {
     pub selection: DecoupledUcb,
 }

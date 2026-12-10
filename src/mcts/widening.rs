@@ -7,9 +7,16 @@ pub trait WideningPolicy {
     ) -> bool;
 }
 
+#[derive(Clone, Copy, Debug)]
 pub struct ProgressiveWidening {
     pub widening_coeff: f64,
     pub widening_exp: f64,
+}
+
+impl ProgressiveWidening {
+    pub fn default() -> ProgressiveWidening {
+        ProgressiveWidening { widening_coeff: 2.0, widening_exp: 0.5 }
+    }
 }
 
 impl WideningPolicy for ProgressiveWidening {

@@ -5,8 +5,17 @@ use crate::{
     mcts::{node::JointAction, proposals::interface::JointActionProposal, selection::Preferences},
 };
 
+#[derive(Clone, Copy, Debug)]
 pub struct OrdinaryJointActionProposal {
     pub uniform_exploration_prob: f64,
+}
+
+impl OrdinaryJointActionProposal {
+    pub fn default() -> OrdinaryJointActionProposal {
+        OrdinaryJointActionProposal {
+            uniform_exploration_prob: 0.1,
+        }
+    }
 }
 
 impl JointActionProposal for OrdinaryJointActionProposal {

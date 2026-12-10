@@ -17,6 +17,7 @@ pub fn calculate_rewards(placements: &[f64]) -> Vec<f64> {
     rewards
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct SimpleRollout;
 
 impl RolloutEvaluator for SimpleRollout {

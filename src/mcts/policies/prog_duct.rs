@@ -13,6 +13,7 @@ use crate::{
 
 const MAX_PROPOSAL_ATTEMPTS: usize = 10;
 
+#[derive(Clone, Copy, Debug)]
 pub struct ProgressiveDuctTreePolicy {
     pub selection: DecoupledUcb,
     pub widening: ProgressiveWidening,
