@@ -1,0 +1,39 @@
+# 25 scenarios * 4 seats = 100 matches with rotation enabled.
+seed = 1234
+scenario_count = 5
+rotate_seats = true
+max_ticks = 1500
+
+# Common per-decision budget. Alternatively: budget = { simulations = 100 }
+budget = { time_ms = 100 }
+
+[arena]
+width = 30
+height = 30
+obstacle_density = 0.01
+
+[spawn]
+min_spawn_distance = 8
+min_boundary_distance = 2
+min_reachable_region_proportion = 0.8
+max_attempts = 2000
+
+[[roster]]
+name = "DUCT MCTS"
+kind = "duct_mcts"
+count = 1
+
+[[roster]]
+name = "ChatGPT"
+kind = "chat_gpt"
+count = 1
+
+[[roster]]
+name = "Voronoi"
+kind = "voronoi"
+count = 1
+
+[[roster]]
+name = "Mobility"
+kind = "mobility"
+count = 1

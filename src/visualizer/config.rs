@@ -1,41 +1,8 @@
 use eframe::egui;
 
+use crate::agents::registry::BotKind;
+
 pub const MAX_PLAYERS: usize = 12;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BotKind {
-    Random,
-    SafeRandom,
-    Simple,
-    Mobility,
-    Voronoi,
-    DuctMcts,
-    ChatGPT,
-}
-
-impl BotKind {
-    pub const ALL: [Self; 7] = [
-        Self::Random,
-        Self::SafeRandom,
-        Self::Simple,
-        Self::Mobility,
-        Self::Voronoi,
-        Self::DuctMcts,
-        Self::ChatGPT,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Random => "Random",
-            Self::SafeRandom => "Safe Random",
-            Self::Simple => "Simple",
-            Self::Mobility => "Mobility",
-            Self::Voronoi => "Voronoi",
-            Self::DuctMcts => "DUCT MCTS",
-            Self::ChatGPT => "ChatGPT",
-        }
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct GameConfig {

@@ -1,8 +1,8 @@
 use eframe::egui::{self, RichText};
 
-use crate::{engine::state::GameState, runner::replay::ReplayPlayer};
+use crate::{agents::registry::BotKind, engine::state::GameState, runner::replay::ReplayPlayer};
 
-use super::{board::player_color, config::BotKind};
+use super::board::player_color;
 
 pub(super) const SPEEDS: [f32; 9] = [1.0, 2.0, 5.0, 10.0, 20.0, 40.0, 60.0, 90.0, 120.0];
 
@@ -64,7 +64,6 @@ pub(super) fn draw_playback(
                     ui.selectable_value(speed_index, index, format!("{} ticks/s", *speed as usize));
                 }
             });
-
     });
 
     ui.label(

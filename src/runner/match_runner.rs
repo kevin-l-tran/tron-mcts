@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::{
-    agents::interface::{Agent, AgentContext},
+    agents::interface::{Agent, AgentContext, SearchBudget},
     engine::{
         action::Action,
         state::{Arena, GameState, GameStateError, Spawn},
@@ -48,6 +48,9 @@ pub struct MatchResult {
 pub struct AgentStats {
     pub total_decision_time: Duration,
     pub total_simulation_counts: usize,
+    pub decision_count: usize,
+    pub max_decision_time: Duration,
+    pub budget_overrun_count: usize,
 }
 
 pub struct MatchRunner {
@@ -87,6 +90,9 @@ impl MatchRunner {
             AgentStats {
                 total_decision_time: Duration::new(0, 0),
                 total_simulation_counts: 0,
+                decision_count: 0,
+                max_decision_time: Duration::ZERO,
+                budget_overrun_count: 0,
             };
             agents.len()
         ];
@@ -132,8 +138,16 @@ impl MatchRunner {
             actions.push(decision.action);
 
             // update agent stats
-            self.agent_stats[id].total_decision_time += elapsed;
-            self.agent_stats[id].total_simulation_counts += decision.simulation_count;
+            let stats = &mut self.agent_stats[id];
+            stats.total_decision_time += elapsed;
+            stats.total_simulation_counts += decision.simulation_count;
+            stats.decision_count += 1;
+            stats.max_decision_time = stats.max_decision_time.max(elapsed);
+            if let SearchBudget::Time(limit) = self.agent_contexts[id].budget {
+                if elapsed > limit {
+                    stats.budget_overrun_count += 1;
+                }
+            }
         }
 
         // execute actions
@@ -647,6 +661,8 @@ mod tests {
 
             assert_eq!(runner.agent_stats[0].total_simulation_counts, 6);
             assert_eq!(runner.agent_stats[1].total_simulation_counts, 10);
+            assert_eq!(runner.agent_stats[0].decision_count, 2);
+            assert_eq!(runner.agent_stats[1].decision_count, 2);
         }
 
         struct RandomConsumingAgent;
@@ -844,6 +860,7 @@ mod tests {
             runner.step().unwrap();
 
             assert_eq!(calls.get(), 1);
+            assert_eq!(runner.agent_stats[0].decision_count, 1);
             assert_eq!(runner.agent_stats[0].total_simulation_counts, 7);
         }
 

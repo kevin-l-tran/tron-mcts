@@ -6,6 +6,8 @@ edition = "2024"
 [dependencies]
 eframe = "0.37.0"
 rand = { version = "0.10.4", features = ["chacha"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
 
 [dev-dependencies]
 divan = "0.1.21"

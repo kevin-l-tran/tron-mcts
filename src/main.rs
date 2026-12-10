@@ -1,5 +1,8 @@
 use std::{
-    sync::{Arc, mpsc::{Receiver, channel}},
+    sync::{
+        Arc,
+        mpsc::{Receiver, channel},
+    },
     thread,
     time::Duration,
 };
@@ -12,6 +15,7 @@ use tron_mcts::{
         interface::{Agent, AgentContext, SearchBudget},
         mobility::MobilityAgent,
         random::{RandomAgent, SafeRandomAgent},
+        registry::BotKind,
         simple::SimpleAgent,
         voronoi::VoronoiAgent,
     },
@@ -20,7 +24,7 @@ use tron_mcts::{
         match_runner::{MatchRunner, MatchRunnerError, RunConfig},
         replay::Replay,
     },
-    visualizer::{app::MatchEvent, config::{BotKind, GameConfig}, run},
+    visualizer::{app::MatchEvent, config::GameConfig, run},
 };
 
 fn create_agent(bot: BotKind) -> Box<dyn Agent> {
@@ -46,7 +50,8 @@ fn start_match(config: &GameConfig) -> Result<(Replay, Receiver<MatchEvent>), St
             obstacle_density: config.obstacle_density,
         },
         &mut rng,
-    ).map_err(|error| format!("Arena generation failed: {error:?}"))?;
+    )
+    .map_err(|error| format!("Arena generation failed: {error:?}"))?;
 
     let spawns = generate_spawns(
         &arena,
@@ -58,7 +63,10 @@ fn start_match(config: &GameConfig) -> Result<(Replay, Receiver<MatchEvent>), St
             max_attempts: config.max_spawn_attempts,
         },
         &mut rng,
-    ).map_err(|error| format!("Spawn generation failed: {error:?}. Try again or relax the spawn settings."))?;
+    )
+    .map_err(|error| {
+        format!("Spawn generation failed: {error:?}. Try again or relax the spawn settings.")
+    })?;
 
     let contexts = (0..roster.len())
         .map(|id| AgentContext {
@@ -99,7 +107,14 @@ fn start_match(config: &GameConfig) -> Result<(Replay, Receiver<MatchEvent>), St
         }
     });
 
-    Ok((Replay { arena, spawns, frames: vec![] }, rx))
+    Ok((
+        Replay {
+            arena,
+            spawns,
+            frames: vec![],
+        },
+        rx,
+    ))
 }
 
 fn main() -> eframe::Result {
