@@ -20,8 +20,8 @@ use tron_mcts::{
 fn start_demo_match() -> (Replay, Receiver<MatchEvent>) {
     let arena = generate_arena(
         &ArenaConfig {
-            width: 80,
-            height: 80,
+            width: 20,
+            height: 20,
             obstacle_density: 0.01,
         },
         &mut ChaCha8Rng::from_rng(&mut rand::rng()),
