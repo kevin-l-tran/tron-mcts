@@ -67,6 +67,7 @@ impl<T: TreePolicy, R: RolloutEvaluator> SearchController<T, R> {
                 // subtract 1 ms from max time to account for best_action delay
                 while start.elapsed() < max_time.saturating_sub(Duration::from_millis(1)) {
                     self.iterate(rng);
+                    self.simulation_count += 1;
                 }
             }
         }
