@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rand::{rngs::ChaCha8Rng, seq::IndexedRandom};
 
@@ -64,7 +64,8 @@ impl<T: TreePolicy, R: RolloutEvaluator> SearchController<T, R> {
             SearchBudget::Time(max_time) => {
                 let start = Instant::now();
 
-                while start.elapsed() < *max_time {
+                // subtract 1 ms from max time to account for best_action delay
+                while start.elapsed() < max_time.saturating_sub(Duration::from_millis(1)) {
                     self.iterate(rng);
                 }
             }
