@@ -142,7 +142,7 @@ impl SearchTree {
         parent_node_id: NodeId,
         action: &JointAction,
         child_game_state: &GameState,
-    ) {
+    ) -> (NodeId, EdgeId) {
         debug_assert!(
             self.find_edge(parent_node_id, action).is_none(),
             "duplicate joint action"
@@ -162,7 +162,7 @@ impl SearchTree {
                 .dead_players()
                 .map(|(id, _)| id)
                 .collect::<Vec<usize>>(),
-            Some(parent_node_id),
+            Some(new_edge_id as EdgeId),
         );
 
         self.edges.push(new_edge);
@@ -170,6 +170,11 @@ impl SearchTree {
 
         let node = &mut self.nodes[parent_node_id as usize];
         node.outgoing_edges.push(new_edge_id as u32);
+
+        (
+            new_node_id.try_into().expect("NodeId should fit in u32"),
+            new_edge_id.try_into().expect("EdgeId should fit in u32"),
+        )
     }
 
     pub fn record_visit(&mut self, node_id: NodeId) {
