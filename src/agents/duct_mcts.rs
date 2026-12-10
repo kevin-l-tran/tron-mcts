@@ -3,12 +3,14 @@ use crate::{
     engine::state::GameState,
     mcts::{
         controller::SearchController,
+        evaluation::VoronoiEvaluator,
         policies::{
             adaptive::AdaptiveTreePolicy, duct::DuctTreePolicy,
             prog_duct::ProgressiveDuctTreePolicy,
         },
         proposals::ordinary::OrdinaryJointActionProposal,
-        rollout::SimpleRollout,
+        rollout::CutoffRollout,
+        rollout_policies::WallFollowingRolloutPolicy,
         selection::DecoupledUcb,
         widening::ProgressiveWidening,
     },
@@ -16,7 +18,7 @@ use crate::{
 
 pub struct DuctMctsAgent {
     tree_policy: AdaptiveTreePolicy<DuctTreePolicy, ProgressiveDuctTreePolicy>,
-    rollout_evaluator: SimpleRollout,
+    rollout_evaluator: CutoffRollout<VoronoiEvaluator, WallFollowingRolloutPolicy>,
 }
 
 impl DuctMctsAgent {
@@ -33,7 +35,11 @@ impl DuctMctsAgent {
             },
         };
 
-        let rollout_evaluator = SimpleRollout;
+        let rollout_evaluator = CutoffRollout {
+            policy: WallFollowingRolloutPolicy,
+            evaluator: VoronoiEvaluator,
+            max_depth: 5,
+        };
 
         DuctMctsAgent {
             tree_policy,

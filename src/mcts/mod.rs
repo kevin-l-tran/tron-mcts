@@ -1,7 +1,9 @@
 pub mod controller;
+pub mod evaluation;
 pub mod node;
 pub mod policies;
 pub mod proposals;
 pub mod rollout;
+pub mod rollout_policies;
 pub mod selection;
 pub mod widening;

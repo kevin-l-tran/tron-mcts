@@ -1,26 +1,54 @@
 use rand::rngs::ChaCha8Rng;
 
 use crate::{
-    algorithms::{
-        mobility_selection::mobility_select_action, simple_selection::simple_select_action,
-        wall_following_selection::wall_following_select_action,
+    engine::state::GameState, mcts::{
+        evaluation::{StateEvaluator, terminal_rewards}, rollout_policies::{
+            MobilityRolloutPolicy, RolloutPolicy, SimpleRolloutPolicy, WallFollowingRolloutPolicy,
+        },
     },
-    engine::{action::Action, state::GameState},
 };
 
 pub trait RolloutEvaluator {
     fn evaluate(&self, state: &GameState, rng: &mut ChaCha8Rng) -> Vec<f64>;
 }
 
-pub fn calculate_rewards(placements: &[f64]) -> Vec<f64> {
-    let num_players = placements.len();
-    let mut rewards = Vec::with_capacity(num_players);
+// simulate at most max_depth ticks from the supplied leaf;
+// if the game ends first, use exact terminal ranks, otherwise use the evaluator
+#[derive(Clone, Copy)]
+pub struct CutoffRollout<E, P = SimpleRolloutPolicy> {
+    pub policy: P,
+    pub evaluator: E,
+    pub max_depth: usize,
+}
 
-    for rank in placements.iter() {
-        rewards.push((num_players as f64 - *rank as f64) / (num_players - 1) as f64);
+impl<E: StateEvaluator, P: RolloutPolicy> CutoffRollout<E, P> {
+    pub fn new(policy: P, evaluator: E, max_depth: usize) -> Self {
+        Self {
+            policy,
+            evaluator,
+            max_depth,
+        }
     }
+}
 
-    rewards
+impl<E: StateEvaluator, P: RolloutPolicy> RolloutEvaluator for CutoffRollout<E, P> {
+    fn evaluate(&self, state: &GameState, rng: &mut ChaCha8Rng) -> Vec<f64> {
+        if state.is_terminal() {
+            return terminal_rewards(state);
+        }
+        if self.max_depth == 0 {
+            return self.evaluator.evaluate(state);
+        }
+
+        let mut temp_state = state.clone();
+        simulate(&mut temp_state, rng, &self.policy, Some(self.max_depth));
+
+        if temp_state.is_terminal() {
+            terminal_rewards(&temp_state)
+        } else {
+            self.evaluator.evaluate(&temp_state)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -28,7 +56,7 @@ pub struct SimpleRollout;
 
 impl RolloutEvaluator for SimpleRollout {
     fn evaluate(&self, state: &GameState, rng: &mut ChaCha8Rng) -> Vec<f64> {
-        evaluate_with_policy(state, rng, simple_select_action)
+        evaluate_with_policy(state, rng, &SimpleRolloutPolicy)
     }
 }
 
@@ -37,7 +65,7 @@ pub struct WallFollowingRollout;
 
 impl RolloutEvaluator for WallFollowingRollout {
     fn evaluate(&self, state: &GameState, rng: &mut ChaCha8Rng) -> Vec<f64> {
-        evaluate_with_policy(state, rng, wall_following_select_action)
+        evaluate_with_policy(state, rng, &WallFollowingRolloutPolicy)
     }
 }
 
@@ -46,31 +74,42 @@ pub struct MobilityRollout;
 
 impl RolloutEvaluator for MobilityRollout {
     fn evaluate(&self, state: &GameState, rng: &mut ChaCha8Rng) -> Vec<f64> {
-        evaluate_with_policy(state, rng, mobility_select_action)
+        evaluate_with_policy(state, rng, &MobilityRolloutPolicy)
     }
 }
 
 fn evaluate_with_policy(
     state: &GameState,
     rng: &mut ChaCha8Rng,
-    select_action: impl Fn(&GameState, usize, &mut ChaCha8Rng) -> Option<Action>,
+    policy: &impl RolloutPolicy,
 ) -> Vec<f64> {
+    if state.is_terminal() {
+        return terminal_rewards(state);
+    }
     let mut temp_state = state.clone();
+    simulate(&mut temp_state, rng, policy, None);
+    terminal_rewards(&temp_state)
+}
 
-    while !temp_state.is_terminal() {
-        let mut actions = Vec::with_capacity(temp_state.players.len());
+fn simulate(
+    state: &mut GameState,
+    rng: &mut ChaCha8Rng,
+    policy: &impl RolloutPolicy,
+    max_depth: Option<usize>,
+) {
+    let mut actions = Vec::with_capacity(state.players.len());
+    let mut depth = 0;
 
-        for (player_id, _) in temp_state.players.iter().enumerate() {
-            let action = select_action(&temp_state, player_id, rng);
-            actions.push(action);
+    while !state.is_terminal() && max_depth.map_or(true, |limit| depth < limit) {
+        actions.clear();
+        for player_id in 0..state.players.len() {
+            actions.push(policy.select_action(state, player_id, rng));
         }
-
-        temp_state
+        state
             .step(&actions)
             .expect("rollout simulation shouldn't fail");
+        depth += 1;
     }
-
-    calculate_rewards(&temp_state.outcome().expect("game state should be terminal"))
 }
 
 #[cfg(test)]
@@ -79,7 +118,18 @@ mod tests {
 
     use rand::SeedableRng;
 
-    use crate::engine::{action::Direction, grid::Grid, state::Spawn};
+    use crate::{
+        algorithms::{
+            mobility_selection::mobility_select_action, simple_selection::simple_select_action,
+            wall_following_selection::wall_following_select_action,
+        },
+        engine::{
+            action::{Action, Direction},
+            grid::Grid,
+            state::Spawn,
+        },
+        mcts::evaluation::calculate_rewards,
+    };
 
     use super::*;
 
@@ -225,5 +275,225 @@ mod tests {
     #[test]
     fn mobility_rollout_returns_terminal_rewards() {
         assert_terminal_rollout(&MobilityRollout);
+    }
+
+    struct ExpectedStateEvaluator<'a>(&'a GameState);
+
+    impl StateEvaluator for ExpectedStateEvaluator<'_> {
+        fn evaluate(&self, state: &GameState) -> Vec<f64> {
+            assert_eq!(state, self.0);
+            vec![0.25, 0.75]
+        }
+    }
+
+    struct NeverEvaluate;
+
+    impl StateEvaluator for NeverEvaluate {
+        fn evaluate(&self, _: &GameState) -> Vec<f64> {
+            panic!("terminal states must bypass heuristic evaluation");
+        }
+    }
+
+    fn never_select(_: &GameState, _: usize, _: &mut ChaCha8Rng) -> Option<Action> {
+        panic!("no moves should be simulated");
+    }
+
+    #[test]
+    fn zero_depth_evaluates_original_state_without_simulating() {
+        let state = forced_turn_state();
+        let rollout = CutoffRollout::new(never_select, ExpectedStateEvaluator(&state), 0);
+        assert_eq!(rollout.evaluate(&state, &mut rng()), vec![0.25, 0.75]);
+    }
+
+    #[test]
+    fn cutoff_evaluates_exact_successor_and_preserves_input() {
+        let state = forced_turn_state();
+        let original = state.clone();
+        let mut expected = state.clone();
+        expected.step(&[Some(Action::Straight); 2]).unwrap();
+        assert!(!expected.is_terminal());
+
+        let rollout =
+            CutoffRollout::new(simple_select_action, ExpectedStateEvaluator(&expected), 1);
+        assert_eq!(rollout.evaluate(&state, &mut rng()), vec![0.25, 0.75]);
+        assert_eq!(state, original);
+    }
+
+    #[test]
+    fn cutoff_depth_is_relative_to_the_leaf_tick() {
+        let mut state = GameState::new(
+            Arc::new(Grid::filled(7, 7, false)),
+            vec![
+                Spawn {
+                    x: 1,
+                    y: 5,
+                    direction: Direction::North,
+                },
+                Spawn {
+                    x: 5,
+                    y: 5,
+                    direction: Direction::North,
+                },
+            ],
+        )
+        .unwrap();
+        state.step(&[Some(Action::Straight); 2]).unwrap();
+        let mut expected = state.clone();
+        expected.step(&[Some(Action::Straight); 2]).unwrap();
+        assert!(!expected.is_terminal());
+        let rollout =
+            CutoffRollout::new(simple_select_action, ExpectedStateEvaluator(&expected), 1);
+        assert_eq!(rollout.evaluate(&state, &mut rng()), vec![0.25, 0.75]);
+    }
+
+    #[test]
+    fn terminal_state_bypasses_policy_and_heuristic_even_at_zero_depth() {
+        let state = finish_forced_turn_game(forced_turn_state());
+        let expected = calculate_rewards(&state.outcome().unwrap());
+        for depth in [0, 10] {
+            let rollout = CutoffRollout::new(never_select, NeverEvaluate, depth);
+            assert_eq!(rollout.evaluate(&state, &mut rng()), expected);
+        }
+    }
+
+    #[test]
+    fn returns_exact_rewards_if_terminal_at_or_before_cutoff() {
+        let state = forced_turn_state();
+        let terminal = finish_forced_turn_game(state.clone());
+        let expected = calculate_rewards(&terminal.outcome().unwrap());
+        for depth in [2, 10] {
+            for policy in [
+                simple_select_action as fn(&GameState, usize, &mut ChaCha8Rng) -> Option<Action>,
+                wall_following_select_action,
+                mobility_select_action,
+            ] {
+                let rollout = CutoffRollout::new(policy, NeverEvaluate, depth);
+                assert_eq!(rollout.evaluate(&state, &mut rng()), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn voronoi_cutoff_works_with_all_three_policies() {
+        use crate::mcts::evaluation::VoronoiEvaluator;
+
+        let state = forced_turn_state();
+        let mut expected = state.clone();
+        expected.step(&[Some(Action::Straight); 2]).unwrap();
+        let expected_rewards = VoronoiEvaluator.evaluate(&expected);
+        for policy in [
+            simple_select_action as fn(&GameState, usize, &mut ChaCha8Rng) -> Option<Action>,
+            wall_following_select_action,
+            mobility_select_action,
+        ] {
+            let rollout = CutoffRollout::new(policy, VoronoiEvaluator, 1);
+            assert_eq!(rollout.evaluate(&state, &mut rng()), expected_rewards);
+        }
+    }
+
+    #[test]
+    fn cutoff_is_reproducible_with_same_seed() {
+        use crate::mcts::evaluation::VoronoiEvaluator;
+
+        let state = GameState::new(
+            Arc::new(Grid::filled(9, 9, false)),
+            vec![
+                Spawn {
+                    x: 2,
+                    y: 5,
+                    direction: Direction::North,
+                },
+                Spawn {
+                    x: 6,
+                    y: 5,
+                    direction: Direction::North,
+                },
+            ],
+        )
+        .unwrap();
+        let rollout = CutoffRollout::new(MobilityRolloutPolicy, VoronoiEvaluator, 3);
+        let mut first_rng = rng();
+        let mut second_rng = rng();
+        for _ in 0..8 {
+            assert_eq!(
+                rollout.evaluate(&state, &mut first_rng),
+                rollout.evaluate(&state, &mut second_rng),
+            );
+        }
+    }
+
+    #[test]
+    fn named_policies_work_with_cutoff_rollouts() {
+        use crate::mcts::evaluation::VoronoiEvaluator;
+
+        let state = forced_turn_state();
+        let mut expected = state.clone();
+        expected.step(&[Some(Action::Straight); 2]).unwrap();
+        let rewards = VoronoiEvaluator.evaluate(&expected);
+
+        let simple: CutoffRollout<VoronoiEvaluator> =
+            CutoffRollout::new(SimpleRolloutPolicy, VoronoiEvaluator, 1);
+        let wall = CutoffRollout::new(WallFollowingRolloutPolicy, VoronoiEvaluator, 1);
+        let mobility = CutoffRollout::new(MobilityRolloutPolicy, VoronoiEvaluator, 1);
+        assert_eq!(simple.evaluate(&state, &mut rng()), rewards);
+        assert_eq!(wall.evaluate(&state, &mut rng()), rewards);
+        assert_eq!(mobility.evaluate(&state, &mut rng()), rewards);
+    }
+
+    struct PerPlayerPolicy {
+        actions: [Option<Action>; 2],
+    }
+
+    impl RolloutPolicy for PerPlayerPolicy {
+        fn select_action(
+            &self,
+            _: &GameState,
+            player_id: usize,
+            _: &mut ChaCha8Rng,
+        ) -> Option<Action> {
+            self.actions[player_id]
+        }
+    }
+
+    #[test]
+    fn cutoff_accepts_configured_custom_policy() {
+        let state = GameState::new(
+            Arc::new(Grid::filled(7, 7, false)),
+            vec![
+                Spawn {
+                    x: 1,
+                    y: 5,
+                    direction: Direction::North,
+                },
+                Spawn {
+                    x: 5,
+                    y: 5,
+                    direction: Direction::North,
+                },
+            ],
+        )
+        .unwrap();
+        let actions = [Some(Action::Right), Some(Action::Left)];
+        let mut expected = state.clone();
+        expected.step(&actions).unwrap();
+        assert!(!expected.is_terminal());
+
+        let rollout = CutoffRollout::new(
+            PerPlayerPolicy { actions },
+            ExpectedStateEvaluator(&expected),
+            1,
+        );
+        assert_eq!(rollout.evaluate(&state, &mut rng()), vec![0.25, 0.75]);
+    }
+
+    #[test]
+    fn cutoff_accepts_capturing_closure() {
+        let state = forced_turn_state();
+        let mut expected = state.clone();
+        let actions = [Some(Action::Straight); 2];
+        expected.step(&actions).unwrap();
+        let policy = move |_: &GameState, player_id: usize, _: &mut ChaCha8Rng| actions[player_id];
+        let rollout = CutoffRollout::new(policy, ExpectedStateEvaluator(&expected), 1);
+        assert_eq!(rollout.evaluate(&state, &mut rng()), vec![0.25, 0.75]);
     }
 }
