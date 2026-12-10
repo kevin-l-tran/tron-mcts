@@ -2,12 +2,11 @@ use eframe::egui::{self, RichText};
 
 use crate::{engine::state::GameState, runner::replay::ReplayPlayer};
 
-use super::board::player_color;
+use super::{board::player_color, config::BotKind};
 
 pub(super) const SPEEDS: [f32; 9] = [1.0, 2.0, 5.0, 10.0, 20.0, 40.0, 60.0, 90.0, 120.0];
 
 pub(super) enum Command {
-    NewGame,
     PlayPause,
     First,
     Previous,
@@ -66,10 +65,6 @@ pub(super) fn draw_playback(
                 }
             });
 
-        ui.separator();
-        if ui.button("New Game").clicked() {
-            command = Some(Command::NewGame);
-        }
     });
 
     ui.label(
@@ -81,7 +76,7 @@ pub(super) fn draw_playback(
     command
 }
 
-pub(super) fn draw_players(ui: &mut egui::Ui, state: &GameState) {
+pub(super) fn draw_players(ui: &mut egui::Ui, state: &GameState, roster: &[BotKind]) {
     ui.heading("Players");
     ui.separator();
 
@@ -89,7 +84,8 @@ pub(super) fn draw_players(ui: &mut egui::Ui, state: &GameState) {
         for (id, player) in state.players.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.colored_label(player_color(id), "\u{25cf}");
-                ui.label(format!("Player {}", id + 1));
+                let name = roster.get(id).map_or("Unknown", |bot| bot.label());
+                ui.label(format!("{}: {}", id + 1, name));
                 let status = match player.eliminated_at {
                     Some(tick) => format!("OUT {tick}"),
                     None => "ALIVE".to_string(),

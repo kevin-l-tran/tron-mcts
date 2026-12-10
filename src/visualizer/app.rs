@@ -7,11 +7,12 @@ use eframe::egui::{self, Key};
 
 use crate::runner::{
     match_runner::{MatchRunnerError, ReplayFrame},
-    replay::{Replay, ReplayPlayer},
+    replay::ReplayPlayer,
 };
 
 use super::{
-    board,
+    ReplayFactory, board,
+    config::{self, GameConfig},
     controls::{self, Command, SPEEDS},
 };
 
@@ -21,8 +22,7 @@ pub enum MatchEvent {
     Finished,
 }
 
-pub(super) struct VisualizerApp {
-    replay_factory: fn() -> (Replay, Receiver<MatchEvent>),
+struct MatchView {
     receiver: Option<Receiver<MatchEvent>>,
     player: ReplayPlayer,
     live: bool,
@@ -33,36 +33,18 @@ pub(super) struct VisualizerApp {
     error: Option<String>,
 }
 
-impl VisualizerApp {
-    pub(super) fn new(replay_factory: fn() -> (Replay, Receiver<MatchEvent>)) -> Self {
-        let (replay, receiver) = replay_factory();
-        let player =
-            ReplayPlayer::new(replay).expect("replay factory must construct a valid initial state");
-
+impl MatchView {
+    fn new(player: ReplayPlayer, receiver: Receiver<MatchEvent>, speed_index: usize) -> Self {
         Self {
             player,
-            replay_factory,
             receiver: Some(receiver),
             live: true,
             playing: false,
-            speed_index: 4,
+            speed_index,
             elapsed: 0.0,
             last_update: Instant::now(),
             error: None,
         }
-    }
-
-    fn new_game(&mut self) {
-        let (replay, receiver) = (self.replay_factory)();
-        let player = ReplayPlayer::new(replay).expect("replay should be valid");
-
-        self.player = player;
-        self.receiver = Some(receiver);
-        self.live = true;
-        self.playing = false;
-        self.elapsed = 0.0;
-        self.last_update = Instant::now();
-        self.error = None;
     }
 
     fn seek(&mut self, tick: usize) -> bool {
@@ -100,7 +82,6 @@ impl VisualizerApp {
         self.last_update = Instant::now();
 
         match command {
-            Command::NewGame => self.new_game(),
             Command::PlayPause => {
                 if !self.playing
                     && (self.player.tick() == self.player.total_ticks()
@@ -148,9 +129,7 @@ impl VisualizerApp {
         }
 
         let command = ctx.input(|input| {
-            if input.key_pressed(Key::N) {
-                Some(Command::NewGame)
-            } else if input.key_pressed(Key::Space) {
+            if input.key_pressed(Key::Space) {
                 Some(Command::PlayPause)
             } else if input.key_pressed(Key::ArrowRight) || input.key_pressed(Key::D) {
                 Some(Command::Next)
@@ -259,36 +238,113 @@ impl VisualizerApp {
     }
 }
 
+pub(super) struct VisualizerApp {
+    replay_factory: ReplayFactory,
+    active_config: GameConfig,
+    draft: Option<GameConfig>,
+    game: Option<MatchView>,
+    config_error: Option<String>,
+}
+
+impl VisualizerApp {
+    pub(super) fn new(replay_factory: ReplayFactory) -> Self {
+        let active_config = GameConfig::default();
+        Self {
+            replay_factory,
+            draft: Some(active_config.clone()),
+            active_config,
+            game: None,
+            config_error: None,
+        }
+    }
+
+    fn start_game(&mut self, config: GameConfig) -> Result<(), String> {
+        config.validate()?;
+        let (replay, receiver) = (self.replay_factory)(&config)?;
+        let player = ReplayPlayer::new(replay)
+            .map_err(|error| format!("Invalid initial replay: {error:?}"))?;
+        let speed_index = self.game.as_ref().map_or(4, |game| game.speed_index);
+        // Replacing the old view drops its receiver and stops its worker at a tick boundary.
+        self.game = Some(MatchView::new(player, receiver, speed_index));
+        self.active_config = config;
+        self.draft = None;
+        self.config_error = None;
+        Ok(())
+    }
+
+    fn open_config(&mut self) {
+        self.draft = Some(self.active_config.clone());
+        self.config_error = None;
+        if let Some(game) = &mut self.game {
+            game.playing = false;
+        }
+    }
+}
+
 impl eframe::App for VisualizerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.handle_keyboard(&ctx);
-        self.update_playback(&ctx);
+
+        if let Some(draft) = &mut self.draft {
+            // Keep collecting frames from the running match while editing its replacement.
+            if let Some(game) = &mut self.game {
+                game.update_playback(&ctx);
+            }
+            let action = egui::CentralPanel::default().show(ui, |ui| {
+                config::draw(ui, draft, self.game.is_some(), self.config_error.as_deref())
+            }).inner;
+            match action {
+                Some(config::ConfigAction::Apply) => {
+                    let next = self.draft.as_ref().unwrap().clone();
+                    if let Err(error) = self.start_game(next) {
+                        self.config_error = Some(error);
+                    }
+                    ctx.request_repaint();
+                }
+                Some(config::ConfigAction::Cancel) => {
+                    self.draft = None;
+                    self.config_error = None;
+                    ctx.request_repaint();
+                }
+                None => {}
+            }
+            return;
+        }
+
+        let Some(game) = &mut self.game else { return; };
+        game.handle_keyboard(&ctx);
+        game.update_playback(&ctx);
+        let mut new_game = ctx.input(|input| input.key_pressed(Key::N));
+        let mut open_config = false;
 
         egui::Panel::top("header").resizable(false).show(ui, |ui| {
-            ui.heading(if self.live {
-                "TRON / LIVE"
-            } else {
-                "TRON / REPLAY"
+            ui.horizontal(|ui| {
+                ui.heading(if game.live { "TRON / LIVE" } else { "TRON / REPLAY" });
+                ui.separator();
+                new_game |= ui.button("New Game").clicked();
+                open_config = ui.button("Config").clicked();
             });
             ui.label(format!(
                 "Tick {} / {}   |   {} alive",
-                self.player.tick(),
-                self.player.total_ticks(),
-                self.player.state().alive_count,
+                game.player.tick(),
+                game.player.total_ticks(),
+                game.player.state().alive_count,
             ));
+            if let Some(error) = &self.config_error {
+                ui.colored_label(egui::Color32::LIGHT_RED, error);
+            }
         });
 
         let command = egui::Panel::bottom("playback")
             .resizable(false)
             .show(ui, |ui| {
-                let command = if self.live {
+                let command = if game.live {
                     ui.label("Match running — displaying latest available tick");
                     None
                 } else {
-                    controls::draw_playback(ui, &self.player, self.playing, &mut self.speed_index)
+                    controls::draw_playback(ui, &game.player, game.playing, &mut game.speed_index)
                 };
-                if let Some(error) = &self.error {
+                if let Some(error) = &game.error {
                     ui.colored_label(egui::Color32::LIGHT_RED, error);
                 }
                 command
@@ -296,15 +352,26 @@ impl eframe::App for VisualizerApp {
             .inner;
 
         if let Some(command) = command {
-            self.command(command);
+            game.command(command);
         }
 
+        let roster = self.active_config.roster();
         egui::Panel::right("players")
             .default_size(230.0)
-            .show(ui, |ui| controls::draw_players(ui, self.player.state()));
+            .show(ui, |ui| controls::draw_players(ui, game.player.state(), &roster));
 
         egui::CentralPanel::default().show(ui, |ui| {
-            board::draw(ui, self.player.state());
+            board::draw(ui, game.player.state());
         });
+
+        if open_config {
+            self.open_config();
+            ctx.request_repaint();
+        } else if new_game {
+            if let Err(error) = self.start_game(self.active_config.clone()) {
+                self.config_error = Some(error);
+            }
+            ctx.request_repaint();
+        }
     }
 }

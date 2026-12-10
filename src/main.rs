@@ -1,8 +1,5 @@
 use std::{
-    sync::{
-        Arc,
-        mpsc::{Receiver, channel},
-    },
+    sync::{Arc, mpsc::{Receiver, channel}},
     thread,
     time::Duration,
 };
@@ -10,90 +7,101 @@ use std::{
 use rand::{SeedableRng, rngs::ChaCha8Rng};
 use tron_mcts::{
     agents::{
-        duct_mcts::DuctMctsAgent, interface::{Agent, AgentContext, SearchBudget}, simple::SimpleAgent,
-    }, engine::generate::{ArenaConfig, SpawnConfig, generate_arena, generate_spawns}, runner::{
-        match_runner::{MatchRunner, RunConfig},
+        chatgpt_bot::ChatGPTAgent,
+        duct_mcts::DuctMctsAgent,
+        interface::{Agent, AgentContext, SearchBudget},
+        mobility::MobilityAgent,
+        random::{RandomAgent, SafeRandomAgent},
+        simple::SimpleAgent,
+        voronoi::VoronoiAgent,
+    },
+    engine::generate::{ArenaConfig, SpawnConfig, generate_arena, generate_spawns},
+    runner::{
+        match_runner::{MatchRunner, MatchRunnerError, RunConfig},
         replay::Replay,
-    }, visualizer::{app::MatchEvent, run},
+    },
+    visualizer::{app::MatchEvent, config::{BotKind, GameConfig}, run},
 };
 
-fn start_demo_match() -> (Replay, Receiver<MatchEvent>) {
+fn create_agent(bot: BotKind) -> Box<dyn Agent> {
+    match bot {
+        BotKind::Random => Box::new(RandomAgent),
+        BotKind::SafeRandom => Box::new(SafeRandomAgent),
+        BotKind::Simple => Box::new(SimpleAgent),
+        BotKind::Mobility => Box::new(MobilityAgent),
+        BotKind::Voronoi => Box::new(VoronoiAgent),
+        BotKind::DuctMcts => Box::new(DuctMctsAgent::new()),
+        BotKind::ChatGPT => Box::new(ChatGPTAgent::new()),
+    }
+}
+
+fn start_match(config: &GameConfig) -> Result<(Replay, Receiver<MatchEvent>), String> {
+    config.validate()?;
+    let roster = config.roster();
+    let mut rng = ChaCha8Rng::from_rng(&mut rand::rng());
     let arena = generate_arena(
         &ArenaConfig {
-            width: 20,
-            height: 20,
-            obstacle_density: 0.01,
+            width: config.width,
+            height: config.height,
+            obstacle_density: config.obstacle_density,
         },
-        &mut ChaCha8Rng::from_rng(&mut rand::rng()),
-    )
-    .expect("arena generation should succeed");
+        &mut rng,
+    ).map_err(|error| format!("Arena generation failed: {error:?}"))?;
 
     let spawns = generate_spawns(
         &arena,
         &SpawnConfig {
-            player_count: 3,
-            min_spawn_distance: 10,
-            min_boundary_distance: 5,
-            min_reachable_region_proportion: 0.8,
-            max_attempts: None,
+            player_count: roster.len() as u8,
+            min_spawn_distance: config.min_spawn_distance,
+            min_boundary_distance: config.min_boundary_distance,
+            min_reachable_region_proportion: config.min_reachable_region_proportion,
+            max_attempts: config.max_spawn_attempts,
         },
-        &mut ChaCha8Rng::from_rng(&mut rand::rng()),
-    )
-    .expect("spawn generation should succeed");
+        &mut rng,
+    ).map_err(|error| format!("Spawn generation failed: {error:?}. Try again or relax the spawn settings."))?;
 
-    let contexts = (0..spawns.len())
+    let contexts = (0..roster.len())
         .map(|id| AgentContext {
             rng: ChaCha8Rng::seed_from_u64(1234 + id as u64),
-            budget: SearchBudget::Time(Duration::new(0, 100_000_000)),
+            budget: SearchBudget::Time(Duration::from_millis(config.decision_budget_ms)),
         })
         .collect();
 
     let arena = Arc::new(arena);
-
-    let t_arena = arena.clone();
+    let t_arena = Arc::clone(&arena);
     let t_spawns = spawns.clone();
+    let run_config = RunConfig {
+        max_ticks: config.max_ticks,
+        record_replay: true,
+    };
     let (tx, rx) = channel();
 
     thread::spawn(move || {
-        let agents: Vec<Box<dyn Agent>> = (0..t_spawns.len())
-            .map(|_| Box::new(DuctMctsAgent::new()) as Box<dyn Agent>)
-            .collect();
-
-        let mut match_runner = MatchRunner::new(
-            Arc::clone(&t_arena),
-            t_spawns,
-            agents,
-            contexts,
-            RunConfig {
-                max_ticks: 1500,
-                record_replay: true,
-            },
-        )
-        .expect("demo scenario must be valid");
-
-        let result = match_runner.run_with_callback(|frame| {
-            tx.send(MatchEvent::Frame(frame))
-                .expect("receiver should exist")
-        });
-
-        let event = match result {
-            Ok(_) => MatchEvent::Finished,
-            Err(err) => MatchEvent::Error(err),
+        let agents = roster.into_iter().map(create_agent).collect();
+        let mut runner = match MatchRunner::new(t_arena, t_spawns, agents, contexts, run_config) {
+            Ok(runner) => runner,
+            Err(error) => {
+                let _ = tx.send(MatchEvent::Error(error));
+                return;
+            }
         };
-
-        let _ = tx.send(event);
+        // Stream individual ticks so dropping an old receiver stops its worker.
+        loop {
+            let event = match runner.step() {
+                Ok(frame) => MatchEvent::Frame(frame),
+                Err(MatchRunnerError::GameTerminated) => MatchEvent::Finished,
+                Err(error) => MatchEvent::Error(error),
+            };
+            let finished = !matches!(&event, MatchEvent::Frame(_));
+            if tx.send(event).is_err() || finished {
+                break;
+            }
+        }
     });
 
-    (
-        Replay {
-            arena,
-            spawns,
-            frames: vec![],
-        },
-        rx,
-    )
+    Ok((Replay { arena, spawns, frames: vec![] }, rx))
 }
 
 fn main() -> eframe::Result {
-    run(start_demo_match)
+    run(start_match)
 }
