@@ -3,12 +3,23 @@ use std::sync::Arc;
 use divan::Bencher;
 use rand::{SeedableRng, rngs::ChaCha8Rng};
 use tron_mcts::{
+    agents::interface::SearchBudget,
     engine::{
         action::{Action, Direction},
         grid::Grid,
         state::{GameState, Spawn},
     },
-    mcts::rollout::{RolloutEvaluator, SimpleRollout},
+    mcts::{
+        controller::SearchController,
+        policies::{
+            adaptive::AdaptiveTreePolicy, duct::DuctTreePolicy,
+            prog_duct::ProgressiveDuctTreePolicy,
+        },
+        proposals::ordinary::OrdinaryJointActionProposal,
+        rollout::{RolloutEvaluator, SimpleRollout},
+        selection::DecoupledUcb,
+        widening::ProgressiveWidening,
+    },
 };
 
 const SEED: u64 = 1234;
@@ -81,6 +92,72 @@ fn terminal_rollout(bencher: Bencher, case: (usize, usize)) {
     }
 
     bench_rollout(bencher, &state);
+}
+
+// No simulated gameplay or state evaluation. Returning an owned reward vector
+// still incurs the allocation required by the RolloutEvaluator interface.
+struct ConstantRollout;
+
+impl RolloutEvaluator for ConstantRollout {
+    fn evaluate(&self, state: &GameState, _rng: &mut ChaCha8Rng) -> Vec<f64> {
+        vec![0.5; state.players.len()]
+    }
+}
+
+fn new_tree_policy() -> AdaptiveTreePolicy<DuctTreePolicy, ProgressiveDuctTreePolicy> {
+    // Match DuctMctsAgent::new(), including its current threshold of 27.
+    AdaptiveTreePolicy {
+        widening_threshold: 3usize.pow(3),
+        unrestricted_policy: DuctTreePolicy {
+            selection: DecoupledUcb::default(),
+        },
+        restricted_policy: ProgressiveDuctTreePolicy {
+            selection: DecoupledUcb::default(),
+            widening: ProgressiveWidening::default(),
+            proposal: OrdinaryJointActionProposal::default(),
+        },
+    }
+}
+
+fn bench_search<R: RolloutEvaluator>(
+    bencher: Bencher,
+    case: (usize, usize),
+    new_evaluator: impl Fn() -> R,
+) {
+    let (player_count, board_size) = case;
+    let state = new_state(player_count, board_size);
+    let budget = SearchBudget::Simulations(100);
+
+    // Match benches/agents.rs: fresh policy and RNG for each decision.
+    // Include controller initialization, search, final action and tree cleanup.
+    bencher
+        .with_inputs(|| {
+            (
+                new_tree_policy(),
+                new_evaluator(),
+                ChaCha8Rng::seed_from_u64(SEED),
+            )
+        })
+        .bench_local_values(|(policy, evaluator, mut rng)| {
+            let mut controller =
+                SearchController::initialize(divan::black_box(&state), 0, policy, evaluator);
+            controller.search(&budget, &mut rng);
+            divan::black_box(controller.best_action(&mut rng));
+            divan::black_box(controller.tree.nodes.len());
+        });
+}
+
+// Isolate search infrastructure from rollout gameplay. Tree traversal still
+// applies actual engine transitions and backs up a full reward vector.
+#[divan::bench(args = [(2, 40), (4, 56), (8, 80), (12, 100)])]
+fn search_mock_rollout(bencher: Bencher, case: (usize, usize)) {
+    bench_search(bencher, case, || ConstantRollout);
+}
+
+// Matched control: same search setup, but with the actual rollout evaluator.
+#[divan::bench(args = [(2, 40), (4, 56), (8, 80), (12, 100)])]
+fn search_simple_rollout(bencher: Bencher, case: (usize, usize)) {
+    bench_search(bencher, case, || SimpleRollout);
 }
 
 fn main() {

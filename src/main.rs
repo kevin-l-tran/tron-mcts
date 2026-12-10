@@ -31,7 +31,7 @@ fn start_demo_match() -> (Replay, Receiver<MatchEvent>) {
     let spawns = generate_spawns(
         &arena,
         &SpawnConfig {
-            player_count: 12,
+            player_count: 3,
             min_spawn_distance: 10,
             min_boundary_distance: 5,
             min_reachable_region_proportion: 0.8,
