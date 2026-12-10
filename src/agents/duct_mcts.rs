@@ -10,7 +10,7 @@ use crate::{
         },
         proposals::ordinary::OrdinaryJointActionProposal,
         rollout::CutoffRollout,
-        rollout_policies::WallFollowingRolloutPolicy,
+        rollout_policies::SafeRandomRolloutPolicy,
         selection::DecoupledUcb,
         widening::ProgressiveWidening,
     },
@@ -18,7 +18,7 @@ use crate::{
 
 pub struct DuctMctsAgent {
     tree_policy: AdaptiveTreePolicy<DuctTreePolicy, ProgressiveDuctTreePolicy>,
-    rollout_evaluator: CutoffRollout<VoronoiEvaluator, WallFollowingRolloutPolicy>,
+    rollout_evaluator: CutoffRollout<VoronoiEvaluator, SafeRandomRolloutPolicy>,
 }
 
 impl DuctMctsAgent {
@@ -36,8 +36,11 @@ impl DuctMctsAgent {
         };
 
         let rollout_evaluator = CutoffRollout {
-            policy: WallFollowingRolloutPolicy,
             evaluator: VoronoiEvaluator,
+            // random rollout does best in general
+            // see: N.G.P. Den Teuling and M.H.M. Winands. Monte-Carlo Tree Search for the simultaneous move game
+            //      Tron. In Proceedings of Computer Games Workshop (ECAI), pages 126–141, 2012.
+            policy: SafeRandomRolloutPolicy,
             max_depth: 10,
         };
 

@@ -1,4 +1,4 @@
-use rand::rngs::ChaCha8Rng;
+use rand::{rngs::ChaCha8Rng, seq::IndexedRandom};
 
 use crate::{
     algorithms::{
@@ -30,6 +30,22 @@ where
         self(state, player_id, rng)
     }
 }
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub struct SafeRandomRolloutPolicy;
+
+impl RolloutPolicy for SafeRandomRolloutPolicy {
+    fn select_action(
+        &self,
+        state: &GameState,
+        player_id: usize,
+        rng: &mut ChaCha8Rng,
+    ) -> Option<Action> {
+        let safe_actions = state.safe_actions(player_id).unwrap();
+        safe_actions.choose(rng).copied()
+    }
+}
+
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct SimpleRolloutPolicy;
