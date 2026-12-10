@@ -1,4 +1,6 @@
-use rand::rngs::ChaCha8Rng;
+use std::time::Instant;
+
+use rand::{rngs::ChaCha8Rng, seq::IndexedRandom};
 
 use crate::{
     agents::interface::SearchBudget,
@@ -48,12 +50,63 @@ impl<T: TreePolicy, R: RolloutEvaluator> SearchController<T, R> {
         }
     }
 
-    pub fn search(budget: &SearchBudget) {
-        todo!()
+    pub fn search(&mut self, budget: &SearchBudget) {
+        match budget {
+            SearchBudget::Simulations(max_simulations) => {
+                let mut simulations = 0;
+
+                while simulations < *max_simulations {
+                    self.iterate();
+                    simulations += 1;
+                }
+            }
+
+            SearchBudget::Time(max_time) => {
+                let start = Instant::now();
+
+                while start.elapsed() < *max_time {
+                    self.iterate();
+                }
+            }
+        }
     }
 
-    pub fn best_action() -> Option<Action> {
-        todo!()
+    pub fn best_action(&mut self) -> Option<Action> {
+        let root_node = &self.tree.nodes[self.tree.root as usize];
+        let stats = root_node.action_stats[self.player_id];
+
+        // if player is dead return None
+        let Some(stats) = stats else {
+            return None;
+        };
+
+        // out of each action with visits, select the action with the highest mean reward
+        let mut greatest_mean_reward = 0.0;
+        let mut best_action = None;
+
+        for (action_idx, stat) in stats
+            .iter()
+            .enumerate()
+            .filter(|(_, stat)| stat.visits != 0)
+        {
+            let mean = stat.mean_reward();
+            if mean >= greatest_mean_reward {
+                greatest_mean_reward = mean;
+                best_action = Some(Action::VALUES[action_idx]);
+            }
+        }
+
+        if best_action.is_some() {
+            return best_action;
+        }
+
+        // if no action was visited, select a random safe action
+        let safe_actions = self
+            .root_state
+            .safe_actions(self.player_id)
+            .expect("player id should be valid");
+
+        return safe_actions.choose(&mut self.rng).copied();
     }
 
     fn iterate(&mut self) {
@@ -509,8 +562,6 @@ mod tests {
             assert!(search.rollout_evaluator.evaluations.borrow().is_empty());
         }
 
-        // Regression tests: these expose the three issues in the review.
-
         #[test]
         fn iterate_records_default_straight_for_living_player() {
             let initial = forced_turn_state();
@@ -588,6 +639,10 @@ mod tests {
             assert_eq!(search.tree.nodes[1].parent_edge, Some(0));
             assert_eq!(search.tree.nodes[2].parent_edge, Some(1));
         }
+    }
+
+    mod initialize {
+        use super::*;
 
         #[test]
         fn initialize_calls_tree_policy_initialize() {
@@ -601,6 +656,310 @@ mod tests {
             );
 
             assert_eq!(search.tree_policy.initializations, vec![(state, 2)]);
+        }
+
+        #[test]
+        fn creates_fresh_tree_and_stores_root_state() {
+            let state = three_player_state();
+            let search = controller(&state);
+
+            assert_eq!(search.root_state, state);
+            assert_eq!(search.player_id, 0);
+            assert_eq!(search.tree.root, 0);
+            assert_eq!(search.tree.nodes.len(), 1);
+            assert!(search.tree.edges.is_empty());
+
+            let root = &search.tree.nodes[0];
+            assert_eq!(root.visits, 0);
+            assert!(root.parent_edge.is_none());
+            assert!(root.outgoing_edges.is_empty());
+            assert_eq!(root.action_stats.len(), state.players.len());
+            assert!(root.action_stats.iter().all(|stats| stats.is_some()));
+            assert_empty_action_stats(root);
+            assert!(search.tree_policy.observations.is_empty());
+        }
+
+        #[test]
+        fn initializes_statistics_only_for_living_players() {
+            let initial = three_player_state();
+            let state = successor(
+                &initial,
+                &vec![
+                    Some(Action::Right),
+                    Some(Action::Straight),
+                    Some(Action::Left),
+                ],
+            );
+            assert!(!state.is_terminal());
+            assert_eq!(
+                state.dead_players().map(|(id, _)| id).collect::<Vec<_>>(),
+                vec![1]
+            );
+
+            let search = controller(&state);
+            let root = &search.tree.nodes[0];
+
+            assert_eq!(search.root_state, state);
+            assert_eq!(root.action_stats.len(), 3);
+            assert!(root.action_stats[0].is_some());
+            assert!(root.action_stats[1].is_none());
+            assert!(root.action_stats[2].is_some());
+            assert_empty_action_stats(root);
+        }
+    }
+
+    mod search {
+        use std::time::Duration;
+
+        use super::*;
+
+        #[test]
+        fn zero_simulation_budget_does_not_iterate() {
+            let state = three_player_state();
+            let mut search = controller(&state);
+
+            // Empty mock queues panic if a policy or evaluator is called.
+            search.search(&SearchBudget::Simulations(0));
+
+            assert_eq!(search.tree.nodes.len(), 1);
+            assert!(search.tree.edges.is_empty());
+            assert_eq!(search.tree.nodes[0].visits, 0);
+            assert_empty_action_stats(&search.tree.nodes[0]);
+            assert!(search.tree_policy.observations.is_empty());
+            assert_eq!(search.root_state, state);
+        }
+
+        #[test]
+        fn zero_time_budget_does_not_iterate() {
+            let state = three_player_state();
+            let mut search = controller(&state);
+
+            search.search(&SearchBudget::Time(Duration::ZERO));
+
+            assert_eq!(search.tree.nodes.len(), 1);
+            assert!(search.tree.edges.is_empty());
+            assert_eq!(search.tree.nodes[0].visits, 0);
+            assert_empty_action_stats(&search.tree.nodes[0]);
+            assert!(search.tree_policy.observations.is_empty());
+            assert_eq!(search.root_state, state);
+        }
+
+        #[test]
+        fn runs_exact_simulation_budget_and_preserves_tree_between_calls() {
+            let initial = forced_turn_state();
+            let state = successor(
+                &initial,
+                &vec![Some(Action::Straight), Some(Action::Straight)],
+            );
+            let action = vec![Some(Action::Right), Some(Action::Straight)];
+            let terminal = successor(&state, &action);
+            assert!(!state.is_terminal());
+            assert!(terminal.is_terminal());
+
+            let rewards = vec![1.0, 0.0];
+            let mut search = controller(&state);
+            search.tree_policy.decisions.push_back((
+                0,
+                state.clone(),
+                TreeDecision::Expand {
+                    joint_action: action.clone(),
+                },
+            ));
+            for _ in 0..2 {
+                search.tree_policy.decisions.push_back((
+                    0,
+                    state.clone(),
+                    TreeDecision::Traverse { edge_id: 0 },
+                ));
+            }
+            for _ in 0..3 {
+                search
+                    .rollout_evaluator
+                    .evaluations
+                    .borrow_mut()
+                    .push_back((terminal.clone(), rewards.clone()));
+            }
+
+            search.search(&SearchBudget::Simulations(2));
+
+            assert_eq!(search.tree.nodes.len(), 2);
+            assert_eq!(search.tree.edges.len(), 1);
+            assert_eq!(search.tree.nodes[0].visits, 2);
+            assert_eq!(search.tree.nodes[1].visits, 2);
+            assert_eq!(search.tree_policy.observations.len(), 2);
+            assert_eq!(search.tree_policy.decisions.len(), 1);
+            assert_eq!(search.rollout_evaluator.evaluations.borrow().len(), 1);
+
+            search.search(&SearchBudget::Simulations(1));
+
+            assert_eq!(search.tree.nodes.len(), 2);
+            assert_eq!(search.tree.edges.len(), 1);
+            assert_eq!(search.tree.nodes[0].visits, 3);
+            assert_eq!(search.tree.nodes[1].visits, 3);
+            assert_player_stats(&search.tree.nodes[0], 0, Action::Right, 3, 3.0, 3.0);
+            assert_player_stats(&search.tree.nodes[0], 1, Action::Straight, 3, 0.0, 0.0);
+            assert_empty_action_stats(&search.tree.nodes[1]);
+            assert_eq!(search.tree_policy.observations, vec![(action, rewards); 3]);
+            assert_eq!(search.tree_policy.initializations, vec![(state.clone(), 0)]);
+            assert!(search.tree_policy.decisions.is_empty());
+            assert!(search.rollout_evaluator.evaluations.borrow().is_empty());
+            assert_eq!(search.root_state, state);
+        }
+    }
+
+    mod best_action {
+        use super::*;
+
+        #[test]
+        fn selects_highest_mean_not_highest_visit_count_or_reward_sum() {
+            let mut search = controller(&three_player_state());
+            let stats = search.tree.nodes[0].action_stats[0].as_mut().unwrap();
+
+            for _ in 0..4 {
+                stats[0].observe(0.5);
+            }
+            stats[1].observe(1.0);
+            stats[2].observe(0.75);
+
+            assert_eq!(search.best_action(), Some(Action::VALUES[1]));
+        }
+
+        #[test]
+        fn preserves_original_action_index_when_only_one_action_is_visited() {
+            let mut search = controller(&three_player_state());
+            let stats = search.tree.nodes[0].action_stats[0].as_mut().unwrap();
+            stats[2].observe(0.5);
+
+            assert_eq!(search.best_action(), Some(Action::VALUES[2]));
+        }
+
+        #[test]
+        fn preserves_action_indices_when_middle_action_is_unvisited() {
+            let mut search = controller(&three_player_state());
+            let stats = search.tree.nodes[0].action_stats[0].as_mut().unwrap();
+            stats[0].observe(0.5);
+            stats[2].observe(1.0);
+
+            assert_eq!(search.best_action(), Some(Action::VALUES[2]));
+        }
+
+        #[test]
+        fn selects_visited_zero_reward_action_instead_of_fallback() {
+            let state = forced_turn_state();
+            let mut search = controller(&state);
+            let safe_actions = state.safe_actions(0).unwrap();
+            assert_eq!(safe_actions.len(), 1);
+            assert_eq!(safe_actions[0], Action::Straight);
+
+            let stats = search.tree.nodes[0].action_stats[0].as_mut().unwrap();
+            // Ensure the sampled action is not the only safe fallback action.
+            stats[Action::Left.value_index()].observe(0.0);
+
+            assert_eq!(search.best_action(), Some(Action::Left));
+        }
+
+        #[test]
+        fn uses_controlled_players_statistics() {
+            let state = three_player_state();
+            let mut search = SearchController::initialize(
+                &state,
+                2,
+                ScriptedPolicy::default(),
+                MockRollout::default(),
+                ChaCha8Rng::seed_from_u64(1234),
+            );
+            let root = &mut search.tree.nodes[0];
+            for stat in root.action_stats[0].as_mut().unwrap() {
+                stat.observe(0.0);
+            }
+            root.action_stats[0].as_mut().unwrap()[0].observe(1.0);
+            for stat in root.action_stats[2].as_mut().unwrap() {
+                stat.observe(0.0);
+            }
+            root.action_stats[2].as_mut().unwrap()[2].observe(1.0);
+
+            assert_eq!(search.best_action(), Some(Action::VALUES[2]));
+        }
+
+        #[test]
+        fn returns_last_maximum_when_visited_means_are_tied() {
+            let mut search = controller(&three_player_state());
+            let stats = search.tree.nodes[0].action_stats[0].as_mut().unwrap();
+            stats[0].observe(1.0);
+            stats[1].observe(1.0);
+            stats[2].observe(0.5);
+
+            assert_eq!(search.best_action(), Some(Action::VALUES[1]));
+        }
+
+        #[test]
+        fn falls_back_to_only_safe_action_when_no_actions_are_visited() {
+            let state = forced_turn_state();
+            let mut search = controller(&state);
+            let safe_actions = state.safe_actions(0).unwrap();
+            assert_eq!(safe_actions.len(), 1);
+            assert_eq!(safe_actions[0], Action::Straight);
+
+            assert_eq!(search.best_action(), Some(Action::Straight));
+        }
+
+        #[test]
+        fn fallback_is_safe_and_reproducible_with_same_seed() {
+            let state = three_player_state();
+            let safe_actions = state.safe_actions(0).unwrap();
+            assert!(safe_actions.len() > 1);
+            let mut first = controller(&state);
+            let mut second = controller(&state);
+
+            for _ in 0..10 {
+                let action = first.best_action().unwrap();
+                assert!(safe_actions.contains(&action));
+                assert_eq!(second.best_action(), Some(action));
+            }
+        }
+
+        #[test]
+        fn returns_none_for_eliminated_player() {
+            let initial = three_player_state();
+            let state = successor(
+                &initial,
+                &vec![
+                    Some(Action::Right),
+                    Some(Action::Straight),
+                    Some(Action::Left),
+                ],
+            );
+            let mut search = SearchController::initialize(
+                &state,
+                1,
+                ScriptedPolicy::default(),
+                MockRollout::default(),
+                ChaCha8Rng::seed_from_u64(1234),
+            );
+            assert!(search.tree.nodes[0].action_stats[1].is_none());
+
+            assert_eq!(search.best_action(), None);
+        }
+
+        #[test]
+        fn returns_none_when_unvisited_living_player_has_no_safe_action() {
+            let initial = forced_turn_state();
+            let state = successor(
+                &initial,
+                &vec![Some(Action::Straight), Some(Action::Straight)],
+            );
+            assert!(!state.is_terminal());
+            assert!(state.dead_players().next().is_none());
+            assert!(state.safe_actions(1).unwrap().is_empty());
+            let mut search = SearchController::initialize(
+                &state,
+                1,
+                ScriptedPolicy::default(),
+                MockRollout::default(),
+                ChaCha8Rng::seed_from_u64(1234),
+            );
+
+            assert_eq!(search.best_action(), None);
         }
     }
 }
