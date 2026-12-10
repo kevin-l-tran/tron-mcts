@@ -1,76 +1,96 @@
-use std::thread;
-
-use crate::{
-    algorithms::bfs::bfs_distances,
-    engine::{grid::Grid, state::GameState},
-};
+use crate::engine::state::GameState;
 
 pub fn voronoi_territory(state: &GameState) -> Vec<f64> {
+    if state.players.len() > u64::BITS as usize {
+        panic!("can't use voronoi estimation when player count > 64");
+    }
+
     let mut scores = vec![0.0; state.players.len()];
+    if !state
+        .players
+        .iter()
+        .any(|player| player.eliminated_at.is_none())
+    {
+        return scores;
+    }
 
-    let worker_count = thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1)
-        .min(state.players.len());
+    let width = state.arena.width;
+    let height = state.arena.height;
+    let size = state.arena.size();
+    let mut distances = vec![usize::MAX; size];
+    let mut owners = vec![0u64; size];
+    let mut queue = Vec::with_capacity(size);
 
-    let chunk_size = state.players.len().div_ceil(worker_count);
+    // set occupied cells to have distance 0
+    for y in 0..height {
+        for x in 0..width {
+            if state.is_occupied(x, y) {
+                distances[y * width + x] = 0;
+            }
+        }
+    }
 
-    let territory_grids: Vec<Grid<usize>> = thread::scope(|scope| {
-        let handles: Vec<_> = state
-            .players
-            .chunks(chunk_size)
-            .map(|players| {
-                scope.spawn(move || {
-                    players
-                        .iter()
-                        .map(|player| {
-                            if player.eliminated_at.is_some() {
-                                Grid::filled(state.arena.width, state.arena.height, usize::MAX)
-                            } else {
-                                bfs_distances(state, (player.x, player.y))
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-
-        handles
-            .into_iter()
-            .flat_map(|handle| handle.join().expect("BFS worker panicked"))
-            .collect()
-    });
-
-    for i in 0..state.arena.size() {
-        let grid_i = state.arena.index(i);
-
-        if state.is_occupied(grid_i.0, grid_i.1) {
+    for (id, player) in state.players.iter().enumerate() {
+        if player.eliminated_at.is_some() {
             continue;
         }
 
-        let mut lowest_score = usize::MAX;
-        let mut tie_count = 0;
-
-        for grid in &territory_grids {
-            if grid[grid_i] < lowest_score {
-                lowest_score = grid[grid_i];
-                tie_count = 1;
-            } else if grid[grid_i] == lowest_score {
-                tie_count += 1;
-            }
+        let cell = player.y * width + player.x;
+        if owners[cell] == 0 {
+            queue.push(cell);
         }
+        distances[cell] = 0;
+        owners[cell] |= 1u64 << id;
+    }
 
-        // continue when the square is reachable by no one
-        if lowest_score == usize::MAX {
+    // use a FIFO queue so all cells at distance d from a player are processed before cells at distance d+1
+    let mut read = 0;
+    while read < queue.len() {
+        let cell = queue[read];
+        read += 1;
+
+        let x = cell % width;
+        let y = cell / width;
+        let next_distance = distances[cell] + 1;
+        let mask = owners[cell];
+
+        let mut visit = |neighbor: usize| {
+            if distances[neighbor] == usize::MAX {
+                distances[neighbor] = next_distance;
+                owners[neighbor] = mask;
+                queue.push(neighbor);
+            } else if distances[neighbor] == next_distance {
+                owners[neighbor] |= mask;
+            }
+        };
+
+        if x > 0 {
+            visit(cell - 1);
+        }
+        if x + 1 < width {
+            visit(cell + 1);
+        }
+        if y > 0 {
+            visit(cell - width);
+        }
+        if y + 1 < height {
+            visit(cell + width);
+        }
+    }
+
+    for i in 0..size {
+        let (x, y) = state.arena.index(i);
+        let cell = y * width + x;
+        let mut mask = owners[cell];
+        if distances[cell] == 0 || mask == 0 {
             continue;
         }
 
-        let territory_score = 1.0 / tie_count as f64;
-
-        for (j, score) in scores.iter_mut().enumerate() {
-            if territory_grids[j][grid_i] == lowest_score {
-                *score += territory_score;
-            }
+        let share = 1.0 / mask.count_ones() as f64;
+        while mask != 0 {
+            let id = mask.trailing_zeros() as usize;
+            scores[id] += share;
+            mask &= mask - 1;
         }
     }
 
@@ -206,6 +226,91 @@ mod tests {
             let _ = voronoi_territory(&state);
 
             assert_eq!(state, original);
+        }
+
+        #[test]
+        fn propagates_tied_ownership_down_a_shared_corridor() {
+            let mut arena = Grid::filled(5, 5, true);
+            for cell in [
+                (1, 0),
+                (3, 0),
+                (1, 1),
+                (3, 1),
+                (2, 1),
+                (2, 2),
+                (2, 3),
+                (2, 4),
+            ] {
+                arena[cell] = false;
+            }
+            let state = setup_game_state(
+                arena,
+                &[
+                    Spawn {
+                        x: 1,
+                        y: 0,
+                        direction: East,
+                    },
+                    Spawn {
+                        x: 3,
+                        y: 0,
+                        direction: East,
+                    },
+                ],
+            );
+
+            // Each player owns one cell, plus half of four shared cells.
+            assert_eq!(voronoi_territory(&state), vec![3.0, 3.0]);
+        }
+
+        #[test]
+        fn splits_three_way_ties_without_counting_multiple_paths() {
+            let state = setup_game_state(
+                Grid::filled(5, 5, false),
+                &[
+                    Spawn {
+                        x: 0,
+                        y: 2,
+                        direction: East,
+                    },
+                    Spawn {
+                        x: 4,
+                        y: 2,
+                        direction: East,
+                    },
+                    Spawn {
+                        x: 2,
+                        y: 0,
+                        direction: East,
+                    },
+                ],
+            );
+            let scores = voronoi_territory(&state);
+            assert!((scores.iter().sum::<f64>() - 22.0).abs() < 1e-12);
+        }
+
+        #[test]
+        fn returns_zero_for_all_eliminated_players() {
+            let mut state = setup_game_state(
+                Grid::filled(5, 5, false),
+                &[
+                    Spawn {
+                        x: 1,
+                        y: 2,
+                        direction: East,
+                    },
+                    Spawn {
+                        x: 3,
+                        y: 2,
+                        direction: East,
+                    },
+                ],
+            );
+            for player in &mut state.players {
+                player.eliminated_at = Some(1);
+            }
+            state.alive_count = 0;
+            assert_eq!(voronoi_territory(&state), vec![0.0, 0.0]);
         }
     }
 }
