@@ -38,7 +38,7 @@ impl DuctMctsAgent {
         let rollout_evaluator = CutoffRollout {
             policy: WallFollowingRolloutPolicy,
             evaluator: VoronoiEvaluator,
-            max_depth: 5,
+            max_depth: 10,
         };
 
         DuctMctsAgent {

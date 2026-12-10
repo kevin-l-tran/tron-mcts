@@ -24,6 +24,6 @@ kind = "duct_mcts"
 count = 1
 
 [[roster]]
-name = "Voronoi"
-kind = "voronoi"
+name = "Chat GPT"
+kind = "chatgpt"
 count = 1

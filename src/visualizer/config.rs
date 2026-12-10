@@ -31,7 +31,7 @@ impl Default for GameConfig {
             max_spawn_attempts: None,
             max_ticks: 1500,
             decision_budget_ms: 100,
-            bot_counts: [0, 0, 0, 2, 0, 0, 0, 0],
+            bot_counts: [0, 0, 0, 0, 1, 0, 1, 1],
         }
     }
 }
