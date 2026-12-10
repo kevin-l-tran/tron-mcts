@@ -6,3 +6,4 @@ pub mod random;
 pub mod registry;
 pub mod simple;
 pub mod voronoi;
+pub mod wall_following;

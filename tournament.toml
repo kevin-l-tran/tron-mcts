@@ -8,8 +8,8 @@ max_ticks = 1500
 budget = { time_ms = 100 }
 
 [arena]
-width = 30
-height = 30
+width = 20
+height = 20
 obstacle_density = 0.01
 
 [spawn]
@@ -24,16 +24,6 @@ kind = "duct_mcts"
 count = 1
 
 [[roster]]
-name = "ChatGPT"
-kind = "chat_gpt"
-count = 1
-
-[[roster]]
 name = "Voronoi"
 kind = "voronoi"
-count = 1
-
-[[roster]]
-name = "Mobility"
-kind = "mobility"
 count = 1

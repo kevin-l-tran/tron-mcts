@@ -31,7 +31,7 @@ impl Default for GameConfig {
             max_spawn_attempts: None,
             max_ticks: 1500,
             decision_budget_ms: 100,
-            bot_counts: [0, 0, 0, 2, 0, 0, 0],
+            bot_counts: [0, 0, 0, 2, 0, 0, 0, 0],
         }
     }
 }
@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn roster_matches_counts_and_order() {
         let config = GameConfig {
-            bot_counts: [1, 0, 0, 2, 0, 1, 0],
+            bot_counts: [1, 0, 0, 2, 0, 0, 1, 0],
             ..Default::default()
         };
         assert_eq!(config.player_count(), 4);
@@ -247,7 +247,7 @@ mod tests {
     fn invalid_player_count_is_rejected() {
         for count in [0, 1, MAX_PLAYERS + 1] {
             let config = GameConfig {
-                bot_counts: [count, 0, 0, 0, 0, 0, 0],
+                bot_counts: [count, 0, 0, 0, 0, 0, 0, 0],
                 ..Default::default()
             };
             assert!(config.validate().is_err());

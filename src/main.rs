@@ -10,14 +10,8 @@ use std::{
 use rand::{SeedableRng, rngs::ChaCha8Rng};
 use tron_mcts::{
     agents::{
-        chatgpt_bot::ChatGPTAgent,
-        duct_mcts::DuctMctsAgent,
-        interface::{Agent, AgentContext, SearchBudget},
-        mobility::MobilityAgent,
-        random::{RandomAgent, SafeRandomAgent},
+        interface::{AgentContext, SearchBudget},
         registry::BotKind,
-        simple::SimpleAgent,
-        voronoi::VoronoiAgent,
     },
     engine::generate::{ArenaConfig, SpawnConfig, generate_arena, generate_spawns},
     runner::{
@@ -26,18 +20,6 @@ use tron_mcts::{
     },
     visualizer::{app::MatchEvent, config::GameConfig, run},
 };
-
-fn create_agent(bot: BotKind) -> Box<dyn Agent> {
-    match bot {
-        BotKind::Random => Box::new(RandomAgent),
-        BotKind::SafeRandom => Box::new(SafeRandomAgent),
-        BotKind::Simple => Box::new(SimpleAgent),
-        BotKind::Mobility => Box::new(MobilityAgent),
-        BotKind::Voronoi => Box::new(VoronoiAgent),
-        BotKind::DuctMcts => Box::new(DuctMctsAgent::new()),
-        BotKind::ChatGPT => Box::new(ChatGPTAgent::new()),
-    }
-}
 
 fn start_match(config: &GameConfig) -> Result<(Replay, Receiver<MatchEvent>), String> {
     config.validate()?;
@@ -85,7 +67,7 @@ fn start_match(config: &GameConfig) -> Result<(Replay, Receiver<MatchEvent>), St
     let (tx, rx) = channel();
 
     thread::spawn(move || {
-        let agents = roster.into_iter().map(create_agent).collect();
+        let agents = roster.into_iter().map(BotKind::create).collect();
         let mut runner = match MatchRunner::new(t_arena, t_spawns, agents, contexts, run_config) {
             Ok(runner) => runner,
             Err(error) => {

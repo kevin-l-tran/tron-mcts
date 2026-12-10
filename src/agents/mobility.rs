@@ -1,7 +1,6 @@
-use rand::seq::SliceRandom;
-
 use crate::{
     agents::interface::{Agent, AgentContext, AgentDecision},
+    algorithms::mobility_selection::mobility_select_action,
     engine::state::GameState,
 };
 
@@ -15,44 +14,11 @@ impl Agent for MobilityAgent {
         player_id: usize,
         context: &mut AgentContext,
     ) -> AgentDecision {
-        let mut temp_state = state.clone();
-
-        let mut safe_actions = temp_state
-            .safe_actions(player_id)
-            .expect("expected player_id to be valid");
-
-        // shuffle actions so agent doesn't always choose same direction
-        safe_actions.shuffle(&mut context.rng);
-
-        let mut max_safety = (0, None);
-        let mut simulation_count = 0;
-
-        for action in safe_actions {
-            let mut actions = vec![None; state.players.len()];
-            actions[player_id] = Some(action);
-
-            let undo = temp_state
-                .step(&actions)
-                .expect("simulated step should succeed");
-
-            simulation_count += 1;
-
-            let project_safe_actions = temp_state
-                .safe_actions(player_id)
-                .expect("expected player_id to be valid");
-
-            if project_safe_actions.len() >= max_safety.0 {
-                max_safety = (project_safe_actions.len(), Some(action));
-            }
-
-            temp_state
-                .undo_step(undo)
-                .expect("undo step should succeed")
-        }
+        let action = mobility_select_action(state, player_id, &mut context.rng);
 
         AgentDecision {
-            action: max_safety.1,
-            simulation_count,
+            action,
+            simulation_count: 0,
         }
     }
 }
@@ -96,7 +62,11 @@ mod tests {
             arena[(2, 1)] = true;
             let state = setup_game_state(
                 arena,
-                Spawn { x: 1, y: 1, direction: Direction::North },
+                Spawn {
+                    x: 1,
+                    y: 1,
+                    direction: Direction::North,
+                },
             );
 
             let decision = MobilityAgent.select_action(&state, 0, &mut context());
@@ -113,14 +83,18 @@ mod tests {
             }
             let state = setup_game_state(
                 arena,
-                Spawn { x: 2, y: 2, direction: Direction::North },
+                Spawn {
+                    x: 2,
+                    y: 2,
+                    direction: Direction::North,
+                },
             );
 
             // Straight has 2 safe follow-ups; left has 1 and right has 0.
             let decision = MobilityAgent.select_action(&state, 0, &mut context());
 
             assert_eq!(decision.action, Some(Action::Straight));
-            assert_eq!(decision.simulation_count, 3);
+            assert_eq!(decision.simulation_count, 0);
         }
 
         #[test]
@@ -131,14 +105,18 @@ mod tests {
             }
             let state = setup_game_state(
                 arena,
-                Spawn { x: 2, y: 2, direction: Direction::North },
+                Spawn {
+                    x: 2,
+                    y: 2,
+                    direction: Direction::North,
+                },
             );
 
             // Straight and left have 0 safe follow-ups; right has 2.
             let decision = MobilityAgent.select_action(&state, 0, &mut context());
 
             assert_eq!(decision.action, Some(Action::Right));
-            assert_eq!(decision.simulation_count, 3);
+            assert_eq!(decision.simulation_count, 0);
         }
 
         #[test]
@@ -149,13 +127,17 @@ mod tests {
             }
             let state = setup_game_state(
                 arena,
-                Spawn { x: 2, y: 2, direction: Direction::North },
+                Spawn {
+                    x: 2,
+                    y: 2,
+                    direction: Direction::North,
+                },
             );
 
             let decision = MobilityAgent.select_action(&state, 0, &mut context());
 
             assert_eq!(decision.action, Some(Action::Right));
-            assert_eq!(decision.simulation_count, 1);
+            assert_eq!(decision.simulation_count, 0);
         }
 
         #[test]
@@ -166,14 +148,18 @@ mod tests {
             }
             let state = setup_game_state(
                 arena,
-                Spawn { x: 2, y: 2, direction: Direction::North },
+                Spawn {
+                    x: 2,
+                    y: 2,
+                    direction: Direction::North,
+                },
             );
             let safe_actions = state.safe_actions(0).unwrap();
 
             let decision = MobilityAgent.select_action(&state, 0, &mut context());
 
             assert!(safe_actions.contains(&decision.action.unwrap()));
-            assert_eq!(decision.simulation_count, 3);
+            assert_eq!(decision.simulation_count, 0);
         }
 
         #[test]
@@ -181,7 +167,11 @@ mod tests {
             let arena = Grid::filled(3, 3, false);
             let mut state = setup_game_state(
                 arena,
-                Spawn { x: 1, y: 1, direction: Direction::North },
+                Spawn {
+                    x: 1,
+                    y: 1,
+                    direction: Direction::North,
+                },
             );
             state.players[0].eliminated_at = Some(1);
             state.alive_count = 0;
@@ -196,7 +186,11 @@ mod tests {
         fn does_not_modify_original_game_state() {
             let state = setup_game_state(
                 Grid::filled(5, 5, false),
-                Spawn { x: 2, y: 2, direction: Direction::North },
+                Spawn {
+                    x: 2,
+                    y: 2,
+                    direction: Direction::North,
+                },
             );
             let original = state.clone();
 

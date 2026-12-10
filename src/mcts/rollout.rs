@@ -1,6 +1,12 @@
 use rand::rngs::ChaCha8Rng;
 
-use crate::{algorithms::simple_selection::simple_select_action, engine::state::GameState};
+use crate::{
+    algorithms::{
+        mobility_selection::mobility_select_action, simple_selection::simple_select_action,
+        wall_following_selection::wall_following_select_action,
+    },
+    engine::{action::Action, state::GameState},
+};
 
 pub trait RolloutEvaluator {
     fn evaluate(&self, state: &GameState, rng: &mut ChaCha8Rng) -> Vec<f64>;
@@ -22,26 +28,49 @@ pub struct SimpleRollout;
 
 impl RolloutEvaluator for SimpleRollout {
     fn evaluate(&self, state: &GameState, rng: &mut ChaCha8Rng) -> Vec<f64> {
-        let mut temp_state = state.clone();
+        evaluate_with_policy(state, rng, simple_select_action)
+    }
+}
 
-        // initialize actions once and overwrite in the loop to prevent allocation overhead
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct WallFollowingRollout;
+
+impl RolloutEvaluator for WallFollowingRollout {
+    fn evaluate(&self, state: &GameState, rng: &mut ChaCha8Rng) -> Vec<f64> {
+        evaluate_with_policy(state, rng, wall_following_select_action)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct MobilityRollout;
+
+impl RolloutEvaluator for MobilityRollout {
+    fn evaluate(&self, state: &GameState, rng: &mut ChaCha8Rng) -> Vec<f64> {
+        evaluate_with_policy(state, rng, mobility_select_action)
+    }
+}
+
+fn evaluate_with_policy(
+    state: &GameState,
+    rng: &mut ChaCha8Rng,
+    select_action: impl Fn(&GameState, usize, &mut ChaCha8Rng) -> Option<Action>,
+) -> Vec<f64> {
+    let mut temp_state = state.clone();
+
+    while !temp_state.is_terminal() {
         let mut actions = Vec::with_capacity(temp_state.players.len());
 
-        while !temp_state.is_terminal() {
-            for (player_id, _) in temp_state.players.iter().enumerate() {
-                let action = simple_select_action(&temp_state, player_id, rng);
-                actions.push(action);
-            }
-
-            temp_state
-                .step(&actions)
-                .expect("rollout simulation shouldn't fail");
-
-            actions.clear();
+        for (player_id, _) in temp_state.players.iter().enumerate() {
+            let action = select_action(&temp_state, player_id, rng);
+            actions.push(action);
         }
 
-        calculate_rewards(&temp_state.outcome().expect("game state should be terminal"))
+        temp_state
+            .step(&actions)
+            .expect("rollout simulation shouldn't fail");
     }
+
+    calculate_rewards(&temp_state.outcome().expect("game state should be terminal"))
 }
 
 #[cfg(test)]
@@ -50,11 +79,7 @@ mod tests {
 
     use rand::SeedableRng;
 
-    use crate::engine::{
-        action::{Action, Direction},
-        grid::Grid,
-        state::Spawn,
-    };
+    use crate::engine::{action::Direction, grid::Grid, state::Spawn};
 
     use super::*;
 
@@ -176,5 +201,29 @@ mod tests {
             SimpleRollout.evaluate(&state, &mut first_rng),
             SimpleRollout.evaluate(&state, &mut second_rng),
         );
+    }
+
+    fn assert_terminal_rollout(evaluator: &impl RolloutEvaluator) {
+        let state = forced_turn_state();
+        let original = state.clone();
+        let terminal = finish_forced_turn_game(state.clone());
+        let expected = calculate_rewards(&terminal.outcome().unwrap());
+
+        let rewards = evaluator.evaluate(&state, &mut rng());
+        assert_eq!(rewards, expected);
+        assert_eq!(rewards.len(), state.players.len());
+        assert!(rewards.iter().all(|reward| reward.is_finite()));
+        assert_eq!(state, original);
+        assert_eq!(evaluator.evaluate(&terminal, &mut rng()), expected);
+    }
+
+    #[test]
+    fn wall_following_rollout_returns_terminal_rewards() {
+        assert_terminal_rollout(&WallFollowingRollout);
+    }
+
+    #[test]
+    fn mobility_rollout_returns_terminal_rewards() {
+        assert_terminal_rollout(&MobilityRollout);
     }
 }
