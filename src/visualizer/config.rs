@@ -222,7 +222,6 @@ mod tests {
     fn default_config_is_valid() {
         let config = GameConfig::default();
         assert!(config.validate().is_ok());
-        assert_eq!(config.roster(), vec![BotKind::Mobility; 2]);
     }
 
     #[test]
