@@ -1,27 +1,39 @@
 use crate::engine::state::GameState;
 
 pub fn voronoi_territory(state: &GameState) -> Vec<f64> {
-    if state.players.len() > u64::BITS as usize {
-        panic!("can't use voronoi estimation when player count > 64");
+    let owners = voronoi_ownership(state);
+    let width = state.arena.width;
+    let mut scores = vec![0.0; state.players.len()];
+
+    for (cell, mut mask) in owners.into_iter().enumerate() {
+        if mask == 0 || state.is_occupied(cell % width, cell / width) {
+            continue;
+        }
+
+        let share = 1.0 / mask.count_ones() as f64;
+
+        while mask != 0 {
+            let id = mask.trailing_zeros() as usize;
+            scores[id] += share;
+            mask &= mask - 1;
+        }
     }
 
-    let mut scores = vec![0.0; state.players.len()];
-    if !state
-        .players
-        .iter()
-        .any(|player| player.eliminated_at.is_none())
-    {
-        return scores;
-    }
+    scores
+}
+
+pub fn voronoi_ownership(state: &GameState) -> Vec<u64> {
+    assert!(state.players.len() <= u64::BITS as usize);
 
     let width = state.arena.width;
     let height = state.arena.height;
     let size = state.arena.size();
+
     let mut distances = vec![usize::MAX; size];
     let mut owners = vec![0u64; size];
     let mut queue = Vec::with_capacity(size);
 
-    // set occupied cells to have distance 0
+    // mark occupied cells as blocked
     for y in 0..height {
         for x in 0..width {
             if state.is_occupied(x, y) {
@@ -30,21 +42,25 @@ pub fn voronoi_territory(state: &GameState) -> Vec<f64> {
         }
     }
 
+    // push live player heads onto bfs queue
     for (id, player) in state.players.iter().enumerate() {
         if player.eliminated_at.is_some() {
             continue;
         }
 
         let cell = player.y * width + player.x;
+
         if owners[cell] == 0 {
             queue.push(cell);
         }
+
         distances[cell] = 0;
         owners[cell] |= 1u64 << id;
     }
 
-    // use a FIFO queue so all cells at distance d from a player are processed before cells at distance d+1
     let mut read = 0;
+
+    // begin multi source bfs
     while read < queue.len() {
         let cell = queue[read];
         read += 1;
@@ -78,23 +94,7 @@ pub fn voronoi_territory(state: &GameState) -> Vec<f64> {
         }
     }
 
-    for i in 0..size {
-        let (x, y) = state.arena.index(i);
-        let cell = y * width + x;
-        let mut mask = owners[cell];
-        if distances[cell] == 0 || mask == 0 {
-            continue;
-        }
-
-        let share = 1.0 / mask.count_ones() as f64;
-        while mask != 0 {
-            let id = mask.trailing_zeros() as usize;
-            scores[id] += share;
-            mask &= mask - 1;
-        }
-    }
-
-    scores
+    owners
 }
 
 #[cfg(test)]
