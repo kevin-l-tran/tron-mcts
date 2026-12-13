@@ -1,4 +1,5 @@
 pub mod bfs;
+pub mod graph;
 pub mod mobility_selection;
 pub mod simple_selection;
 pub mod voronoi;
