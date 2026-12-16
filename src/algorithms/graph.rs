@@ -1,4 +1,4 @@
-struct GridGraph {
+pub struct GridGraph {
     pub width: usize,
     pub height: usize,
     pub adj: Vec<[usize; 4]>,
@@ -17,12 +17,21 @@ impl GridGraph {
                 adj[i] = [
                     if y > 0 { i - width } else { null },
                     if x + 1 < width { i + 1 } else { null },
-                    if y + 1 < height { i + width } else {null},
-                    if x > 0 { i - 1 } else { null},
+                    if y + 1 < height { i + width } else { null },
+                    if x > 0 { i - 1 } else { null },
                 ];
             }
         }
 
-        GridGraph { width, height, adj, null }
+        GridGraph {
+            width,
+            height,
+            adj,
+            null,
+        }
+    }
+
+    pub fn cell(&self, x: usize, y: usize) -> usize {
+        y * self.width + x
     }
 }

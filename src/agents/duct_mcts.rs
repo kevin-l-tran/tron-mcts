@@ -3,7 +3,7 @@ use crate::{
     engine::state::GameState,
     mcts::{
         controller::SearchController,
-        evaluation::VoronoiEvaluator,
+        evaluation::ChamberCapacityEvaluator,
         policies::{
             adaptive::AdaptiveTreePolicy, duct::DuctTreePolicy,
             prog_duct::ProgressiveDuctTreePolicy,
@@ -18,7 +18,7 @@ use crate::{
 
 pub struct DuctMctsAgent {
     tree_policy: AdaptiveTreePolicy<DuctTreePolicy, ProgressiveDuctTreePolicy>,
-    rollout_evaluator: CutoffRollout<VoronoiEvaluator, SafeRandomRolloutPolicy>,
+    rollout_evaluator: CutoffRollout<ChamberCapacityEvaluator, SafeRandomRolloutPolicy>,
 }
 
 impl DuctMctsAgent {
@@ -36,7 +36,7 @@ impl DuctMctsAgent {
         };
 
         let rollout_evaluator = CutoffRollout {
-            evaluator: VoronoiEvaluator,
+            evaluator: ChamberCapacityEvaluator,
             // random rollout does best in general
             // see: N.G.P. Den Teuling and M.H.M. Winands. Monte-Carlo Tree Search for the simultaneous move game
             //      Tron. In Proceedings of Computer Games Workshop (ECAI), pages 126–141, 2012.
