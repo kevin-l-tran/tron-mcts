@@ -290,9 +290,11 @@ impl eframe::App for VisualizerApp {
             if let Some(game) = &mut self.game {
                 game.update_playback(&ctx);
             }
-            let action = egui::CentralPanel::default().show(ui, |ui| {
-                config::draw(ui, draft, self.game.is_some(), self.config_error.as_deref())
-            }).inner;
+            let action = egui::CentralPanel::default()
+                .show(ui, |ui| {
+                    config::draw(ui, draft, self.game.is_some(), self.config_error.as_deref())
+                })
+                .inner;
             match action {
                 Some(config::ConfigAction::Apply) => {
                     let next = self.draft.as_ref().unwrap().clone();
@@ -311,7 +313,9 @@ impl eframe::App for VisualizerApp {
             return;
         }
 
-        let Some(game) = &mut self.game else { return; };
+        let Some(game) = &mut self.game else {
+            return;
+        };
         game.handle_keyboard(&ctx);
         game.update_playback(&ctx);
         let mut new_game = ctx.input(|input| input.key_pressed(Key::N));
@@ -319,7 +323,11 @@ impl eframe::App for VisualizerApp {
 
         egui::Panel::top("header").resizable(false).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading(if game.live { "TRON / LIVE" } else { "TRON / REPLAY" });
+                ui.heading(if game.live {
+                    "TRON / LIVE"
+                } else {
+                    "TRON / REPLAY"
+                });
                 ui.separator();
                 new_game |= ui.button("New Game").clicked();
                 open_config = ui.button("Config").clicked();
@@ -358,7 +366,9 @@ impl eframe::App for VisualizerApp {
         let roster = self.active_config.roster();
         egui::Panel::right("players")
             .default_size(230.0)
-            .show(ui, |ui| controls::draw_players(ui, game.player.state(), &roster));
+            .show(ui, |ui| {
+                controls::draw_players(ui, game.player.state(), &roster)
+            });
 
         egui::CentralPanel::default().show(ui, |ui| {
             board::draw(ui, game.player.state());

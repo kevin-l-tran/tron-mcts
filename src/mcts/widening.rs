@@ -15,7 +15,10 @@ pub struct ProgressiveWidening {
 
 impl ProgressiveWidening {
     pub fn default() -> ProgressiveWidening {
-        ProgressiveWidening { widening_coeff: 2.0, widening_exp: 0.5 }
+        ProgressiveWidening {
+            widening_coeff: 2.0,
+            widening_exp: 0.5,
+        }
     }
 }
 

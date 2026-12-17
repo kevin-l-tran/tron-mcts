@@ -1,7 +1,10 @@
 use crate::{
     algorithms::{
-        block_cut_capacity::BlockCutCapacity, graph::GridGraph, voronoi::{voronoi_ownership, voronoi_territory},
-    }, engine::state::GameState,
+        block_cut_capacity::BlockCutCapacity,
+        graph::GridGraph,
+        voronoi::{voronoi_ownership, voronoi_territory},
+    },
+    engine::state::GameState,
 };
 
 // evaluate a state using one normalized rank reward (reward is in [0, 1]) per player
@@ -385,8 +388,15 @@ mod tests {
             let mut arena = Grid::filled(10, 7, true);
             // Player 0: a 2x2 block with exits of lengths 3 and 2.
             for cell in [
-                (1, 1), (2, 1), (1, 2), (2, 2),
-                (3, 1), (4, 1), (5, 1), (1, 3), (1, 4),
+                (1, 1),
+                (2, 1),
+                (1, 2),
+                (2, 2),
+                (3, 1),
+                (4, 1),
+                (5, 1),
+                (1, 3),
+                (1, 4),
             ] {
                 arena[cell] = false;
             }
@@ -454,7 +464,11 @@ mod tests {
             assert_close(rewards[1], (2.0 / 3.0 + 2.0 / 5.0) / 2.0);
             assert_close(rewards[2], (3.0 / 4.0 + 3.0 / 5.0) / 2.0);
             assert_close(rewards.iter().sum(), 1.5);
-            assert!(rewards.iter().all(|&r| r.is_finite() && (0.0..=1.0).contains(&r)));
+            assert!(
+                rewards
+                    .iter()
+                    .all(|&r| r.is_finite() && (0.0..=1.0).contains(&r))
+            );
         }
 
         #[test]
@@ -491,7 +505,11 @@ mod tests {
             assert_eq!(rewards.len(), 5);
             assert_eq!(&rewards[..3], &[0.125, 0.125, 0.5]);
             assert!(rewards[3] >= 0.75 && rewards[4] >= 0.75);
-            assert!(rewards.iter().all(|&r| r.is_finite() && (0.0..=1.0).contains(&r)));
+            assert!(
+                rewards
+                    .iter()
+                    .all(|&r| r.is_finite() && (0.0..=1.0).contains(&r))
+            );
             assert_close(rewards.iter().sum(), 2.5);
         }
 

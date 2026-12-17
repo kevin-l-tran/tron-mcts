@@ -2,7 +2,10 @@ use std::time::Duration;
 
 use rand::rngs::ChaCha8Rng;
 
-use crate::engine::{action::Action, state::GameState};
+use crate::{
+    engine::{action::Action, state::GameState},
+    mcts::analytics::MctsSearchStats,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum SearchBudget {
@@ -29,4 +32,14 @@ pub trait Agent {
         player_id: usize,
         context: &mut AgentContext,
     ) -> AgentDecision;
+
+    // optional method that produces MCTS statistics; only MCTS bots should use this
+    fn select_action_with_stats(
+        &mut self,
+        state: &GameState,
+        player_id: usize,
+        context: &mut AgentContext,
+    ) -> (AgentDecision, Option<MctsSearchStats>) {
+        (self.select_action(state, player_id, context), None)
+    }
 }

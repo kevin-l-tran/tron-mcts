@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tron_mcts::runner::{
-    statistics::aggregate,
+    statistics::{aggregate, aggregate_mcts},
     tournament_runner::{Progress, TournamentConfig, TournamentResult, TournamentRunner},
 };
 
@@ -171,6 +171,47 @@ fn print_report(config: &TournamentConfig, result: &TournamentResult, elapsed: D
             percent(s.overrun_rate())
         );
     }
+    let mcts = aggregate_mcts(result);
+    if !mcts.is_empty() {
+        println!("\nMCTS search diagnostics (grouped by living players and root policy)");
+        println!(
+            "{:<width$} {:>5} {:>4} {:>8} {:>10} {:>7} {:>5} {:>8} {:>8} {:>8} {:>8} {:>7} {:>7}",
+            "Bot",
+            "Alive",
+            "Root",
+            "Moves",
+            "Sims/sec",
+            "Depth",
+            "Max",
+            "Children",
+            "Eff.child",
+            "Single %",
+            "Pair %",
+            "Pair CV",
+            "Frag."
+        );
+        for ((id, alive, pw), s) in mcts {
+            println!(
+                "{:<width$} {:>5} {:>4} {:>8} {:>10} {:>7} {:>5} {:>8} {:>8} {:>8} {:>8} {:>7} {:>7}",
+                config.roster[id].name,
+                alive,
+                if pw { "PW" } else { "DUCT" },
+                s.decisions,
+                value(s.sims_per_second(), 1),
+                value(s.mean_depth(), 2),
+                s.max_depth,
+                value(s.mean_root_children(), 1),
+                value(s.mean_effective_children(), 1),
+                percent(s.single_visit_rate()),
+                percent(s.mean_pair_coverage()),
+                value(s.mean_pair_cv(), 2),
+                value(s.mean_pair_fragmentation(), 2)
+            );
+        }
+        println!(
+            "Depth excludes rollouts; Single % is pooled across root children. Pair metrics are per-decision means over all living opponents. Frag. = exact children per observed pair cell."
+        );
+    }
     println!(
         "\nWin %, rank and score use ranked appearances only; tied wins split credit.\nSurvival is observed until elimination or match end. Work units differ by bot.\nOverrun % applies only to time budgets; -- means unavailable."
     );
@@ -236,11 +277,71 @@ fn export_csv(dir: &Path, config: &TournamentConfig, result: &TournamentResult) 
     Ok(())
 }
 
-const USAGE: &str = "Usage: tournament [--config tournament.toml] [--output-dir results]";
+fn export_mcts_csv(
+    dir: &Path,
+    config: &TournamentConfig,
+    result: &TournamentResult,
+) -> io::Result<()> {
+    let mut out = io::BufWriter::new(File::create(dir.join("mcts_decisions.csv"))?);
+    writeln!(
+        out,
+        "match_id,scenario_id,spec_id,bot,participant_id,seat,tick,action,active_players,root_policy,decision_ms,simulations,nodes_created,total_depth,max_depth,root_children,single_visit_children,effective_children,pair_coverage,pair_cv,pair_fragmentation,depth_histogram,root_child_visits"
+    )?;
+    for game in &result.matches {
+        for record in &game.mcts_decisions {
+            let p = &game.participants[record.seat];
+            let s = &record.stats;
+            let histogram = s
+                .depth_histogram
+                .iter()
+                .map(|n| n.to_string())
+                .collect::<Vec<_>>()
+                .join(";");
+            let visits = s
+                .root_child_visits
+                .iter()
+                .map(|n| n.to_string())
+                .collect::<Vec<_>>()
+                .join(";");
+            writeln!(
+                out,
+                "{},{},{},{},{},{},{},{:?},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                game.match_id,
+                game.scenario_id,
+                p.spec_id,
+                csv_text(&config.roster[p.spec_id].name),
+                p.participant_id,
+                p.seat,
+                record.tick,
+                record.action,
+                s.active_players,
+                if s.root_uses_pw { "PW" } else { "DUCT" },
+                record.elapsed.as_secs_f64() * 1000.0,
+                s.simulations,
+                s.nodes_created,
+                s.total_depth(),
+                s.max_depth(),
+                s.root_child_visits.len(),
+                s.single_visit_children(),
+                csv_option(s.effective_children()),
+                csv_option(s.pair_cell_coverage),
+                csv_option(s.pair_count_cv),
+                csv_option(s.pair_fragmentation),
+                csv_text(&histogram),
+                csv_text(&visits)
+            )?;
+        }
+    }
+    out.flush()
+}
+
+const USAGE: &str =
+    "Usage: tournament [--config tournament.toml] [--output-dir results] [--mcts-stats]";
 
 fn run() -> Result<(), String> {
     let mut config_path = PathBuf::from("tournament.toml");
     let mut output = None;
+    let mut collect_mcts_stats = false;
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -248,6 +349,7 @@ fn run() -> Result<(), String> {
                 println!("{USAGE}");
                 return Ok(());
             }
+            Some("--mcts-stats") => collect_mcts_stats = true,
             Some("--config") => {
                 config_path = PathBuf::from(args.next().ok_or("--config requires a path")?)
             }
@@ -263,7 +365,7 @@ fn run() -> Result<(), String> {
         fs::read_to_string(&config_path).map_err(|e| format!("{}: {e}", config_path.display()))?;
     let config: TournamentConfig =
         toml::from_str(&content).map_err(|e| format!("{}: {e}", config_path.display()))?;
-    let runner = TournamentRunner::new(config.clone())?;
+    let runner = TournamentRunner::new(config.clone())?.with_mcts_statistics(collect_mcts_stats);
     let start = Instant::now();
     let mut progress = ProgressBar::new();
     let result = runner.run(|event| progress.update(event));
@@ -272,6 +374,10 @@ fn run() -> Result<(), String> {
     print_report(&config, &result, start.elapsed());
     if let Some(dir) = output {
         export_csv(&dir, &config, &result).map_err(|e| format!("CSV export failed: {e}"))?;
+        if collect_mcts_stats {
+            export_mcts_csv(&dir, &config, &result)
+                .map_err(|e| format!("MCTS CSV export failed: {e}"))?;
+        }
         println!("CSV results: {}", dir.display());
     }
     Ok(())

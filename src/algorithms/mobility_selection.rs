@@ -101,13 +101,19 @@ mod tests {
     #[test]
     fn prefers_highest_onward_mobility() {
         let state = state(&[(0, 2), (1, 3), (2, 0)], 2, 2);
-        assert_eq!(mobility_select_action(&state, 0, &mut rng()), Some(Action::Right));
+        assert_eq!(
+            mobility_select_action(&state, 0, &mut rng()),
+            Some(Action::Right)
+        );
     }
 
     #[test]
     fn counts_board_boundaries_as_blocked() {
         let state = state(&[(1, 1)], 1, 2);
-        assert_eq!(mobility_select_action(&state, 0, &mut rng()), Some(Action::Right));
+        assert_eq!(
+            mobility_select_action(&state, 0, &mut rng()),
+            Some(Action::Right)
+        );
     }
 
     #[test]
@@ -119,7 +125,10 @@ mod tests {
     #[test]
     fn returns_only_safe_action_even_if_it_leads_to_dead_end() {
         let state = state(&[(2, 1), (3, 2), (0, 2), (1, 1), (1, 3)], 2, 2);
-        assert_eq!(mobility_select_action(&state, 0, &mut rng()), Some(Action::Left));
+        assert_eq!(
+            mobility_select_action(&state, 0, &mut rng()),
+            Some(Action::Left)
+        );
     }
 
     #[test]

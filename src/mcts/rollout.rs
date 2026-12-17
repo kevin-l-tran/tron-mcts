@@ -1,8 +1,10 @@
 use rand::rngs::ChaCha8Rng;
 
 use crate::{
-    engine::state::GameState, mcts::{
-        evaluation::{StateEvaluator, terminal_rewards}, rollout_policies::{
+    engine::state::GameState,
+    mcts::{
+        evaluation::{StateEvaluator, terminal_rewards},
+        rollout_policies::{
             MobilityRolloutPolicy, RolloutPolicy, SimpleRolloutPolicy, WallFollowingRolloutPolicy,
         },
     },

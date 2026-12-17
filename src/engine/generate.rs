@@ -104,8 +104,8 @@ pub fn generate_spawns(
             return Err(SpawnGenerationError::ImpossibleBoundaryDistance);
         }
 
-        let max_spawn_distance = (arena.width - 1 - 2 * distance)
-            .saturating_add(arena.height - 1 - 2 * distance);
+        let max_spawn_distance =
+            (arena.width - 1 - 2 * distance).saturating_add(arena.height - 1 - 2 * distance);
         if config.player_count > 1 && config.min_spawn_distance > max_spawn_distance {
             return Err(SpawnGenerationError::ImpossibleSpawnDistance);
         }
@@ -114,7 +114,9 @@ pub fn generate_spawns(
     let mut modified_arena = arena.clone();
     let mut spawns: Vec<Spawn> = vec![];
     let mut iteration_count = 0;
-    let max_attempts = config.max_attempts.unwrap_or(cell_count.saturating_mul(20).max(100));
+    let max_attempts = config
+        .max_attempts
+        .unwrap_or(cell_count.saturating_mul(20).max(100));
 
     fn reachable_regions(arena: &Arena, spawn_x: usize, spawn_y: usize) -> usize {
         let mut queue = VecDeque::from([(spawn_x, spawn_y)]);

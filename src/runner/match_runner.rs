@@ -9,6 +9,7 @@ use crate::{
         action::Action,
         state::{Arena, GameState, GameStateError, Spawn},
     },
+    mcts::analytics::MctsSearchStats,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -42,6 +43,16 @@ pub struct MatchResult {
     pub termination: TerminationReason,
     pub agent_stats: Vec<AgentStats>,
     pub replay: Option<Vec<ReplayFrame>>,
+    pub mcts_decisions: Vec<MctsDecisionRecord>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MctsDecisionRecord {
+    pub tick: usize,
+    pub seat: usize,
+    pub action: Option<Action>,
+    pub elapsed: Duration,
+    pub stats: MctsSearchStats,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -61,6 +72,8 @@ pub struct MatchRunner {
     pub replay: Option<Vec<ReplayFrame>>,
 
     state: GameState,
+    collect_mcts_stats: bool,
+    mcts_decisions: Vec<MctsDecisionRecord>,
 }
 
 impl MatchRunner {
@@ -110,7 +123,14 @@ impl MatchRunner {
             config,
             replay,
             state,
+            collect_mcts_stats: false,
+            mcts_decisions: Vec::new(),
         })
+    }
+
+    pub fn with_mcts_statistics(mut self, enabled: bool) -> Self {
+        self.collect_mcts_stats = enabled;
+        self
     }
 
     pub fn step(&mut self) -> Result<Vec<Option<Action>>, MatchRunnerError> {
@@ -130,9 +150,25 @@ impl MatchRunner {
             let now = Instant::now();
 
             // ask for decision
-            let decision = agent.select_action(&self.state, id, &mut self.agent_contexts[id]);
+            let (decision, diagnostics) = if self.collect_mcts_stats {
+                agent.select_action_with_stats(&self.state, id, &mut self.agent_contexts[id])
+            } else {
+                (
+                    agent.select_action(&self.state, id, &mut self.agent_contexts[id]),
+                    None,
+                )
+            };
 
             let elapsed = now.elapsed();
+            if let Some(stats) = diagnostics {
+                self.mcts_decisions.push(MctsDecisionRecord {
+                    tick: self.state.tick,
+                    seat: id,
+                    action: decision.action,
+                    elapsed,
+                    stats,
+                });
+            }
 
             // add agent action
             actions.push(decision.action);
@@ -182,6 +218,7 @@ impl MatchRunner {
             termination: termination_reason,
             agent_stats: self.agent_stats.clone(),
             replay: self.replay.clone(),
+            mcts_decisions: self.mcts_decisions.clone(),
         })
     }
 
@@ -199,6 +236,7 @@ impl MatchRunner {
             termination: termination_reason,
             agent_stats: self.agent_stats.clone(),
             replay: self.replay.clone(),
+            mcts_decisions: self.mcts_decisions.clone(),
         })
     }
 
@@ -236,6 +274,57 @@ mod tests {
             AgentDecision {
                 action: Some(Action::Straight),
                 simulation_count: 0,
+            }
+        }
+    }
+
+    struct DiagnosticAgent;
+
+    impl Agent for DiagnosticAgent {
+        fn select_action(
+            &mut self,
+            _state: &GameState,
+            _player_id: usize,
+            _context: &mut AgentContext,
+        ) -> AgentDecision {
+            AgentDecision {
+                action: Some(Action::Straight),
+                simulation_count: 1,
+            }
+        }
+
+        fn select_action_with_stats(
+            &mut self,
+            state: &GameState,
+            player_id: usize,
+            context: &mut AgentContext,
+        ) -> (AgentDecision, Option<MctsSearchStats>) {
+            let decision = self.select_action(state, player_id, context);
+            (
+                decision,
+                Some(MctsSearchStats {
+                    active_players: state.alive_count,
+                    simulations: 1,
+                    ..MctsSearchStats::default()
+                }),
+            )
+        }
+    }
+
+    #[test]
+    fn diagnostics_are_opt_in_and_only_record_supporting_agents() {
+        for enabled in [false, true] {
+            let mut runner = test_runner(false).with_mcts_statistics(enabled);
+            runner.agents[0] = Box::new(DiagnosticAgent);
+            runner.step().unwrap();
+            assert_eq!(runner.agent_stats[0].total_simulation_counts, 1);
+            assert_eq!(runner.mcts_decisions.len(), enabled as usize);
+            if enabled {
+                let record = &runner.mcts_decisions[0];
+                assert_eq!(record.seat, 0);
+                assert_eq!(record.tick, 0);
+                assert_eq!(record.stats.active_players, 2);
+                assert_eq!(record.stats.simulations, 1);
             }
         }
     }

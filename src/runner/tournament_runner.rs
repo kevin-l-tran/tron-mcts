@@ -1,5 +1,5 @@
 use super::{
-    match_runner::{AgentStats, MatchRunner, RunConfig, TerminationReason},
+    match_runner::{AgentStats, MatchRunner, MctsDecisionRecord, RunConfig, TerminationReason},
     scenario::{ArenaSettings, Scenario, SpawnSettings},
 };
 use crate::agents::{
@@ -154,6 +154,7 @@ pub struct TournamentMatchResult {
     pub termination: TerminationReason,
     pub elapsed: Duration,
     pub participants: Vec<ParticipantResult>,
+    pub mcts_decisions: Vec<MctsDecisionRecord>,
 }
 
 pub struct TournamentResult {
@@ -176,12 +177,21 @@ fn win_credit(ranks: &[f64], seat: usize) -> f64 {
 
 pub struct TournamentRunner {
     config: TournamentConfig,
+    collect_mcts_stats: bool,
 }
 
 impl TournamentRunner {
     pub fn new(config: TournamentConfig) -> Result<Self, String> {
         config.validate()?;
-        Ok(Self { config })
+        Ok(Self {
+            config,
+            collect_mcts_stats: false,
+        })
+    }
+
+    pub fn with_mcts_statistics(mut self, enabled: bool) -> Self {
+        self.collect_mcts_stats = enabled;
+        self
     }
 
     pub fn run(&self, mut progress: impl FnMut(Progress)) -> Result<TournamentResult, String> {
@@ -250,7 +260,8 @@ impl TournamentRunner {
                         record_replay: false,
                     },
                 )
-                .map_err(|err| format!("match {} initialization failed: {err:?}", completed + 1))?;
+                .map_err(|err| format!("match {} initialization failed: {err:?}", completed + 1))?
+                .with_mcts_statistics(self.collect_mcts_stats);
                 progress(Progress::MatchStarted { completed, total });
                 let start = Instant::now();
                 let mut tick = 0;
@@ -292,6 +303,7 @@ impl TournamentRunner {
                     termination: result.termination,
                     elapsed,
                     participants: rows,
+                    mcts_decisions: result.mcts_decisions,
                 });
                 progress(Progress::MatchFinished {
                     completed: matches.len(),

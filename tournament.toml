@@ -1,15 +1,15 @@
 # 25 scenarios * 4 seats = 100 matches with rotation enabled.
-seed = 1234
-scenario_count = 5
-rotate_seats = true
+seed = 12345
+scenario_count = 15
+rotate_seats = false
 max_ticks = 1500
 
 # Common per-decision budget. Alternatively: budget = { simulations = 100 }
 budget = { time_ms = 100 }
 
 [arena]
-width = 20
-height = 20
+width = 60
+height = 60
 obstacle_density = 0.01
 
 [spawn]
@@ -27,3 +27,8 @@ count = 1
 name = "Chat GPT"
 kind = "chatgpt"
 count = 1
+
+[[roster]]
+name = "Voronoi"
+kind = "voronoi"
+count = 4

@@ -1,4 +1,4 @@
-use std::collections::{VecDeque};
+use std::collections::VecDeque;
 
 use crate::engine::{
     action::Direction::{East, North, South, West},
@@ -25,7 +25,7 @@ pub fn bfs_distances(state: &GameState, start: (usize, usize)) -> Grid<usize> {
                 continue;
             };
 
-            if !state.is_occupied(x, y) && distance_grid[(x,y)] == usize::MAX {
+            if !state.is_occupied(x, y) && distance_grid[(x, y)] == usize::MAX {
                 queue.push_back(((x, y), distance + 1));
                 distance_grid[(x, y)] = distance + 1;
             }

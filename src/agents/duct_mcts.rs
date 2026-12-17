@@ -2,6 +2,7 @@ use crate::{
     agents::interface::{Agent, AgentContext, AgentDecision},
     engine::state::GameState,
     mcts::{
+        analytics::MctsSearchStats,
         controller::SearchController,
         evaluation::ChamberCapacityEvaluator,
         policies::{
@@ -24,7 +25,7 @@ pub struct DuctMctsAgent {
 impl DuctMctsAgent {
     pub fn new() -> DuctMctsAgent {
         let tree_policy = AdaptiveTreePolicy {
-            widening_threshold: 3usize.pow(3), // 2 living players; 9 joint actions
+            widening_threshold: 3usize.pow(3), // 3 living players; 27 joint actions
             unrestricted_policy: DuctTreePolicy {
                 selection: DecoupledUcb::default(),
             },
@@ -49,15 +50,14 @@ impl DuctMctsAgent {
             rollout_evaluator,
         }
     }
-}
 
-impl Agent for DuctMctsAgent {
-    fn select_action(
+    fn decide(
         &mut self,
         state: &GameState,
         player_id: usize,
         context: &mut AgentContext,
-    ) -> AgentDecision {
+        collect_stats: bool,
+    ) -> (AgentDecision, Option<MctsSearchStats>) {
         let mut controller = SearchController::initialize(
             state,
             player_id,
@@ -67,9 +67,38 @@ impl Agent for DuctMctsAgent {
 
         controller.search(&context.budget, &mut context.rng);
 
-        AgentDecision {
+        let decision = AgentDecision {
             action: controller.best_action(&mut context.rng),
             simulation_count: controller.simulation_count,
-        }
+        };
+
+        let stats = collect_stats.then(|| {
+            let uses_pw = 3usize.saturating_pow(state.alive_count as u32)
+                > self.tree_policy.widening_threshold;
+
+            MctsSearchStats::from_tree(&controller.tree, player_id, uses_pw)
+        });
+
+        (decision, stats)
+    }
+}
+
+impl Agent for DuctMctsAgent {
+    fn select_action(
+        &mut self,
+        state: &GameState,
+        player_id: usize,
+        context: &mut AgentContext,
+    ) -> AgentDecision {
+        self.decide(state, player_id, context, false).0
+    }
+
+    fn select_action_with_stats(
+        &mut self,
+        state: &GameState,
+        player_id: usize,
+        context: &mut AgentContext,
+    ) -> (AgentDecision, Option<MctsSearchStats>) {
+        self.decide(state, player_id, context, true)
     }
 }

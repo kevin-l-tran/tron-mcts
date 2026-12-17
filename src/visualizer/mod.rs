@@ -1,7 +1,7 @@
 pub mod app;
 mod board;
-mod controls;
 pub mod config;
+mod controls;
 
 use std::sync::mpsc::Receiver;
 

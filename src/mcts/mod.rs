@@ -1,3 +1,4 @@
+pub mod analytics;
 pub mod controller;
 pub mod evaluation;
 pub mod node;

@@ -36,7 +36,11 @@ mod tests {
         }
         GameState::new(
             Arc::new(arena),
-            vec![Spawn { x, y, direction: Direction::North }],
+            vec![Spawn {
+                x,
+                y,
+                direction: Direction::North,
+            }],
         )
         .unwrap()
     }
@@ -49,20 +53,29 @@ mod tests {
     fn prefers_wall_adjacent_destination_with_onward_move() {
         let state = state(&[(0, 2), (1, 3), (2, 0)], 2, 2);
         // Left, straight and right have 1, 2 and 3 onward moves respectively.
-        assert_eq!(wall_following_select_action(&state, 0, &mut rng()), Some(Action::Left));
+        assert_eq!(
+            wall_following_select_action(&state, 0, &mut rng()),
+            Some(Action::Left)
+        );
     }
 
     #[test]
     fn avoids_dead_end_even_when_it_has_more_adjacent_walls() {
         let state = state(&[(0, 2), (1, 3), (2, 0), (1, 1)], 2, 2);
         // Left has no onward moves, straight has one, right has three.
-        assert_eq!(wall_following_select_action(&state, 0, &mut rng()), Some(Action::Straight));
+        assert_eq!(
+            wall_following_select_action(&state, 0, &mut rng()),
+            Some(Action::Straight)
+        );
     }
 
     #[test]
     fn follows_board_boundary() {
         let state = state(&[], 1, 2);
-        assert_eq!(wall_following_select_action(&state, 0, &mut rng()), Some(Action::Left));
+        assert_eq!(
+            wall_following_select_action(&state, 0, &mut rng()),
+            Some(Action::Left)
+        );
     }
 
     #[test]
@@ -74,7 +87,10 @@ mod tests {
     #[test]
     fn returns_only_safe_action_even_if_it_leads_to_dead_end() {
         let state = state(&[(2, 1), (3, 2), (0, 2), (1, 1), (1, 3)], 2, 2);
-        assert_eq!(wall_following_select_action(&state, 0, &mut rng()), Some(Action::Left));
+        assert_eq!(
+            wall_following_select_action(&state, 0, &mut rng()),
+            Some(Action::Left)
+        );
     }
 
     #[test]

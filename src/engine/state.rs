@@ -144,7 +144,7 @@ impl GameState {
             .enumerate()
             .filter(|p| p.1.eliminated_at.is_none())
     }
-    
+
     pub fn dead_players(&self) -> impl Iterator<Item = (usize, &PlayerState)> {
         self.players
             .iter()

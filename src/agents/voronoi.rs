@@ -70,7 +70,7 @@ impl Agent for VoronoiAgent {
 mod tests {
     use std::sync::Arc;
 
-    use rand::{rngs::ChaCha8Rng, SeedableRng};
+    use rand::{SeedableRng, rngs::ChaCha8Rng};
 
     use crate::{
         agents::interface::{Agent, AgentContext, SearchBudget},
@@ -141,15 +141,26 @@ mod tests {
         fn avoids_head_on_collision_with_straight_moving_opponent() {
             let arena = Grid::filled(5, 5, false);
             let spawns = [
-                Spawn { x: 1, y: 2, direction: Direction::East },
-                Spawn { x: 3, y: 2, direction: Direction::West },
+                Spawn {
+                    x: 1,
+                    y: 2,
+                    direction: Direction::East,
+                },
+                Spawn {
+                    x: 3,
+                    y: 2,
+                    direction: Direction::West,
+                },
             ];
             let state = setup_game_state(arena, &spawns);
 
             // straight would send both players into (2, 2)
             let decision = select_action(&state, 0);
 
-            assert!(matches!(decision.action, Some(Action::Left | Action::Right)));
+            assert!(matches!(
+                decision.action,
+                Some(Action::Left | Action::Right)
+            ));
             assert_eq!(decision.simulation_count, 3);
         }
 
@@ -159,13 +170,22 @@ mod tests {
             for position in [(1, 1), (1, 0), (0, 1), (2, 1)] {
                 arena[position] = false;
             }
-            let spawns = [Spawn { x: 1, y: 1, direction: Direction::North }];
+            let spawns = [Spawn {
+                x: 1,
+                y: 1,
+                direction: Direction::North,
+            }];
             let state = setup_game_state(arena, &spawns);
 
             // each available destination is a dead end with zero empty cells
             let decision = select_action(&state, 0);
 
-            assert!(state.safe_actions(0).unwrap().contains(&decision.action.unwrap()));
+            assert!(
+                state
+                    .safe_actions(0)
+                    .unwrap()
+                    .contains(&decision.action.unwrap())
+            );
             assert_eq!(decision.simulation_count, 3);
         }
 
@@ -173,7 +193,11 @@ mod tests {
         fn returns_none_when_no_safe_actions_exist() {
             let mut arena = Grid::filled(3, 3, true);
             arena[(1, 1)] = false;
-            let spawns = [Spawn { x: 1, y: 1, direction: Direction::East }];
+            let spawns = [Spawn {
+                x: 1,
+                y: 1,
+                direction: Direction::East,
+            }];
             let state = setup_game_state(arena, &spawns);
 
             let decision = select_action(&state, 0);
@@ -186,8 +210,16 @@ mod tests {
         fn does_not_modify_original_game_state() {
             let arena = Grid::filled(5, 5, false);
             let spawns = [
-                Spawn { x: 1, y: 2, direction: Direction::East },
-                Spawn { x: 3, y: 2, direction: Direction::West },
+                Spawn {
+                    x: 1,
+                    y: 2,
+                    direction: Direction::East,
+                },
+                Spawn {
+                    x: 3,
+                    y: 2,
+                    direction: Direction::West,
+                },
             ];
             let state = setup_game_state(arena, &spawns);
             let original = state.clone();

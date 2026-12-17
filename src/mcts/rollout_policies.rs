@@ -46,7 +46,6 @@ impl RolloutPolicy for SafeRandomRolloutPolicy {
     }
 }
 
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct SimpleRolloutPolicy;
 
