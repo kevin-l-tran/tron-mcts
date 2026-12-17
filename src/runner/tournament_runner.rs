@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn small_seeded_tournament_rotates_rosters_and_recreates_agents() {
         let mut config: TournamentConfig =
-            toml::from_str(include_str!("../../tournament.toml")).unwrap();
+            toml::from_str(include_str!("./example_tournament.toml")).unwrap();
         config.scenario_count = 2;
         config.max_ticks = 100;
         config.arena.width = 10;
