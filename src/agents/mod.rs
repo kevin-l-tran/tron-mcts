@@ -1,5 +1,7 @@
 pub mod chatgpt_bot;
 pub mod duct_mcts;
+pub mod flat_monte_carlo;
+pub mod geometric_duct_mcts;
 pub mod interface;
 pub mod mobility;
 pub mod random;

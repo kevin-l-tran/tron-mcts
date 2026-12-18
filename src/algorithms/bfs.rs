@@ -35,11 +35,68 @@ pub fn bfs_distances(state: &GameState, start: (usize, usize)) -> Grid<usize> {
     distance_grid
 }
 
+pub fn bfs_nearest_opponents(state: &GameState, player_id: usize, k: usize) -> Vec<usize> {
+    let player = &state.players[player_id];
+    let k = k.min(state.alive_count.saturating_sub(1));
+
+    if player.eliminated_at.is_some() || k == 0 {
+        return vec![];
+    }
+
+    let width = state.arena.width;
+    let height = state.arena.height;
+
+    let mut heads = Grid::filled(width, height, None);
+    for (id, p) in state.alive_players() {
+        if id != player_id {
+            heads[(p.x, p.y)] = Some(id);
+        }
+    }
+
+    let mut opponents = Vec::with_capacity(k);
+    let mut seen = Grid::filled(width, height, false);
+    let mut queue = VecDeque::from([(player.x, player.y)]);
+    seen[(player.x, player.y)] = true;
+
+    let deltas = [East, South, West, North].map(|d| d.delta());
+
+    while let Some((x, y)) = queue.pop_front() {
+        let neighbors = deltas.map(|(dx, dy)| (x.checked_add_signed(dx), y.checked_add_signed(dy)));
+
+        for (x, y) in neighbors {
+            let (Some(x), Some(y)) = (x, y) else {
+                continue;
+            };
+
+            if x >= width || y >= height || seen[(x, y)] {
+                continue;
+            }
+
+            seen[(x, y)] = true;
+
+            if let Some(id) = heads[(x, y)] {
+                opponents.push(id);
+
+                if opponents.len() == k {
+                    return opponents;
+                }
+            } else if !state.is_occupied(x, y) {
+                queue.push_back((x, y));
+            }
+        }
+    }
+
+    opponents
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use crate::engine::{action::Direction::East, state::Spawn};
+    use crate::engine::{
+        action::Direction::{self, East},
+        state::Spawn,
+    };
 
     use super::*;
 
@@ -160,5 +217,104 @@ mod tests {
 
             assert_eq!(state, original);
         }
+    }
+
+    fn state() -> GameState {
+        GameState::new(
+            Arc::new(Grid::filled(10, 8, false)),
+            vec![
+                Spawn {
+                    x: 2,
+                    y: 2,
+                    direction: Direction::East,
+                },
+                Spawn {
+                    x: 4,
+                    y: 2,
+                    direction: Direction::West,
+                },
+                Spawn {
+                    x: 2,
+                    y: 4,
+                    direction: Direction::North,
+                },
+                Spawn {
+                    x: 8,
+                    y: 5,
+                    direction: Direction::South,
+                },
+            ],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn selects_k_nearest_players() {
+        assert_eq!(bfs_nearest_opponents(&state(), 0, 0), vec![]);
+        assert_eq!(bfs_nearest_opponents(&state(), 0, 1), vec![1]);
+        assert_eq!(bfs_nearest_opponents(&state(), 0, 2), vec![1, 2]);
+        assert_eq!(bfs_nearest_opponents(&state(), 0, 9), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn bfs_respects_walls_and_detours() {
+        let mut arena = Grid::filled(7, 5, false);
+        for y in 0..4 {
+            arena[(2, y)] = true;
+        }
+        let spawns = vec![
+            Spawn {
+                x: 1,
+                y: 1,
+                direction: Direction::South,
+            },
+            Spawn {
+                x: 3,
+                y: 1,
+                direction: Direction::South,
+            },
+            Spawn {
+                x: 0,
+                y: 3,
+                direction: Direction::East,
+            },
+        ];
+        let state = GameState::new(Arc::new(arena.clone()), spawns.clone()).unwrap();
+        assert_eq!(bfs_nearest_opponents(&state, 0, 1), vec![2]);
+        assert_eq!(bfs_nearest_opponents(&state, 0, 2), vec![2, 1]);
+        arena[(2, 4)] = true;
+        let state = GameState::new(Arc::new(arena), spawns).unwrap();
+        assert_eq!(bfs_nearest_opponents(&state, 0, 2), vec![2]);
+        assert_eq!(bfs_nearest_opponents(&state, 1, 2), vec![]);
+    }
+
+    #[test]
+    fn opponent_heads_are_not_passages() {
+        let mut arena = Grid::filled(5, 3, true);
+        for x in 0..5 {
+            arena[(x, 1)] = false;
+        }
+        let state = GameState::new(
+            Arc::new(arena),
+            vec![
+                Spawn {
+                    x: 0,
+                    y: 1,
+                    direction: Direction::East,
+                },
+                Spawn {
+                    x: 2,
+                    y: 1,
+                    direction: Direction::East,
+                },
+                Spawn {
+                    x: 4,
+                    y: 1,
+                    direction: Direction::West,
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(bfs_nearest_opponents(&state, 0, 2), vec![1]);
     }
 }

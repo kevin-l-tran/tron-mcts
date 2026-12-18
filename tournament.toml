@@ -1,6 +1,6 @@
 # 25 scenarios * 4 seats = 100 matches with rotation enabled.
 seed = 12345
-scenario_count = 15
+scenario_count = 5
 rotate_seats = false
 max_ticks = 1500
 
@@ -8,8 +8,8 @@ max_ticks = 1500
 budget = { time_ms = 100 }
 
 [arena]
-width = 60
-height = 60
+width = 80
+height = 80
 obstacle_density = 0.01
 
 [spawn]
@@ -24,11 +24,21 @@ kind = "duct_mcts"
 count = 1
 
 [[roster]]
+name = "Geometric DUCT MCTS"
+kind = "geometric_duct_mcts"
+count = 1
+
+[[roster]]
 name = "Chat GPT"
 kind = "chatgpt"
 count = 1
 
 [[roster]]
+name = "Flat Monte Carlo"
+kind = "voronoi"
+count = 7
+
+[[roster]]
 name = "Voronoi"
 kind = "voronoi"
-count = 4
+count = 7

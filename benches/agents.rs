@@ -4,12 +4,8 @@ use divan::Bencher;
 use rand::{SeedableRng, rngs::ChaCha8Rng};
 use tron_mcts::{
     agents::{
-        chatgpt_bot::ChatGPTAgent,
-        duct_mcts::DuctMctsAgent,
-        interface::{Agent, AgentContext, SearchBudget},
-        simple::SimpleAgent,
-    },
-    engine::{
+        chatgpt_bot::ChatGPTAgent, duct_mcts::DuctMctsAgent, geometric_duct_mcts::GeometricDuctMctsAgent, interface::{Agent, AgentContext, SearchBudget}, simple::SimpleAgent,
+    }, engine::{
         action::Direction,
         grid::Grid,
         state::{GameState, Spawn},
@@ -83,6 +79,16 @@ fn duct_mcts(bencher: Bencher, case: (usize, usize)) {
     );
 }
 
+#[divan::bench(args = [(2, 40), (4, 56), (8, 80), (12, 100)], items_count = WORK_BUDGET)]
+fn geometric_duct_mcts(bencher: Bencher, case: (usize, usize)) {
+    bench_agent(
+        bencher,
+        case,
+        SearchBudget::Simulations(WORK_BUDGET),
+        GeometricDuctMctsAgent::new,
+    );
+}
+
 #[divan::bench(args = [(2, 40), (4, 56), (8, 80), (12, 100)])]
 fn chatgpt(bencher: Bencher, case: (usize, usize)) {
     bench_agent(
@@ -101,6 +107,16 @@ fn duct_mcts_timed(bencher: Bencher, milliseconds: u64) {
         (4, 56),
         SearchBudget::Time(Duration::from_millis(milliseconds)),
         DuctMctsAgent::new,
+    );
+}
+
+#[divan::bench(args = [10, 100])]
+fn geometric_duct_mcts_timed(bencher: Bencher, milliseconds: u64) {
+    bench_agent(
+        bencher,
+        (4, 56),
+        SearchBudget::Time(Duration::from_millis(milliseconds)),
+        GeometricDuctMctsAgent::new,
     );
 }
 

@@ -12,13 +12,12 @@ use tron_mcts::{
     mcts::{
         controller::SearchController,
         policies::{
-            adaptive::AdaptiveTreePolicy, duct::DuctTreePolicy,
+            adaptive::AdaptiveTreePolicy, duct::DuctTreePolicy, ordinary::OrdinaryDuctTreePolicy,
             prog_duct::ProgressiveDuctTreePolicy,
         },
         proposals::ordinary::OrdinaryJointActionProposal,
         rollout::{RolloutEvaluator, SimpleRollout},
         selection::DecoupledUcb,
-        widening::ProgressiveWidening,
     },
 };
 
@@ -104,18 +103,15 @@ impl RolloutEvaluator for ConstantRollout {
     }
 }
 
-fn new_tree_policy() -> AdaptiveTreePolicy<DuctTreePolicy, ProgressiveDuctTreePolicy> {
+fn new_tree_policy()
+-> AdaptiveTreePolicy<DuctTreePolicy, ProgressiveDuctTreePolicy<OrdinaryJointActionProposal>> {
     // Match DuctMctsAgent::new(), including its current threshold of 27.
     AdaptiveTreePolicy {
         widening_threshold: 3usize.pow(3),
         unrestricted_policy: DuctTreePolicy {
             selection: DecoupledUcb::default(),
         },
-        restricted_policy: ProgressiveDuctTreePolicy {
-            selection: DecoupledUcb::default(),
-            widening: ProgressiveWidening::default(),
-            proposal: OrdinaryJointActionProposal::default(),
-        },
+        restricted_policy: OrdinaryDuctTreePolicy::default(),
     }
 }
 

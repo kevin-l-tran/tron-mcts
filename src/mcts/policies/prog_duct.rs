@@ -5,7 +5,7 @@ use crate::{
     mcts::{
         node::{JointAction, NodeId, SearchTree},
         policies::interface::{TreeDecision, TreePolicy},
-        proposals::{interface::JointActionProposal, ordinary::OrdinaryJointActionProposal},
+        proposals::interface::JointActionProposal,
         selection::{DecoupledUcb, SelectionPolicy},
         widening::{ProgressiveWidening, WideningPolicy},
     },
@@ -14,16 +14,15 @@ use crate::{
 const MAX_PROPOSAL_ATTEMPTS: usize = 10;
 
 #[derive(Clone, Copy, Debug)]
-pub struct ProgressiveDuctTreePolicy {
+pub struct ProgressiveDuctTreePolicy<P> {
     pub selection: DecoupledUcb,
     pub widening: ProgressiveWidening,
-    pub proposal: OrdinaryJointActionProposal,
+    pub proposal: P,
 }
 
-impl TreePolicy for ProgressiveDuctTreePolicy {
-    fn initialize(&mut self, _root_state: &GameState, _player_id: usize) {
-        // ordinary proposal is stateless so this does nothing
-        return;
+impl<P: JointActionProposal> TreePolicy for ProgressiveDuctTreePolicy<P> {
+    fn initialize(&mut self, root_state: &GameState, player_id: usize) {
+        self.proposal.initialize(root_state, player_id);
     }
 
     fn choose(
@@ -33,7 +32,7 @@ impl TreePolicy for ProgressiveDuctTreePolicy {
         current_state: &GameState,
         rng: &mut ChaCha8Rng,
     ) -> TreeDecision {
-        let node = &&tree.nodes[node_id as usize];
+        let node = &tree.nodes[node_id as usize];
         let action_stats = &node.action_stats;
         let outgoing_edges = &node.outgoing_edges;
         let preferences = self.selection.get_preferences(action_stats, node.visits);
@@ -49,7 +48,9 @@ impl TreePolicy for ProgressiveDuctTreePolicy {
             .can_expand(node.visits, outgoing_edges.len(), possible_joint_actions)
         {
             for _ in 0..MAX_PROPOSAL_ATTEMPTS {
-                let joint_action = self.proposal.propose(&preferences, rng);
+                let joint_action =
+                    self.proposal
+                        .propose(tree, node_id, current_state, &preferences, rng);
 
                 let existing_edge_id = outgoing_edges
                     .iter()
@@ -82,21 +83,26 @@ impl TreePolicy for ProgressiveDuctTreePolicy {
         }
     }
 
-    fn observe_root(&mut self, _joint_action: &JointAction, _reward_vector: &[f64]) {
-        // ordinary proposal is stateless so this does nothing
-        return;
+    fn observe_root(&mut self, joint_action: &JointAction, reward_vector: &[f64]) {
+        self.proposal.observe(joint_action, reward_vector);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{
-        action::{Action, Direction},
-        grid::Grid,
-        state::{GameState, Spawn},
-    };
     use crate::mcts::node::{ActionStats, EdgeId, SearchEdge, SearchNode};
+    use crate::{
+        engine::{
+            action::{Action, Direction},
+            grid::Grid,
+            state::{GameState, Spawn},
+        },
+        mcts::{
+            policies::ordinary::OrdinaryDuctTreePolicy,
+            proposals::ordinary::OrdinaryJointActionProposal,
+        },
+    };
     use rand::SeedableRng;
     use std::sync::Arc;
 
@@ -188,8 +194,8 @@ mod tests {
 
     use rand::RngExt;
 
-    fn policy(epsilon: f64, uniform: f64, coefficient: f64) -> ProgressiveDuctTreePolicy {
-        ProgressiveDuctTreePolicy {
+    fn policy(epsilon: f64, uniform: f64, coefficient: f64) -> OrdinaryDuctTreePolicy {
+        OrdinaryDuctTreePolicy {
             selection: DecoupledUcb { epsilon },
             widening: ProgressiveWidening {
                 widening_coeff: coefficient,
@@ -244,8 +250,12 @@ mod tests {
         let (seed, first, second) = (0..100u64)
             .find_map(|seed| {
                 let mut rng = ChaCha8Rng::seed_from_u64(seed);
-                let first = policy.proposal.propose(&preferences, &mut rng);
-                let second = policy.proposal.propose(&preferences, &mut rng);
+                let first = policy
+                    .proposal
+                    .propose(&tree, 0, &state, &preferences, &mut rng);
+                let second = policy
+                    .proposal
+                    .propose(&tree, 0, &state, &preferences, &mut rng);
                 (first != second).then_some((seed, first, second))
             })
             .expect("expected two distinct proposals");
@@ -323,7 +333,9 @@ mod tests {
         // With epsilon = uniform = 0, every proposal is the existing child.
         for _ in 0..MAX_PROPOSAL_ATTEMPTS {
             assert_eq!(
-                policy.proposal.propose(&preferences, &mut expected_rng),
+                policy
+                    .proposal
+                    .propose(&tree, 0, &state, &preferences, &mut expected_rng),
                 preferred
             );
         }

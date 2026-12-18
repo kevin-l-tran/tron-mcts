@@ -2,7 +2,11 @@ use rand::{RngExt, rngs::ChaCha8Rng, seq::IndexedRandom};
 
 use crate::{
     engine::{action::Action, state::GameState},
-    mcts::{node::JointAction, proposals::interface::JointActionProposal, selection::Preferences},
+    mcts::{
+        node::{JointAction, NodeId, SearchTree},
+        proposals::interface::JointActionProposal,
+        selection::Preferences,
+    },
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -23,7 +27,14 @@ impl JointActionProposal for OrdinaryJointActionProposal {
         return;
     }
 
-    fn propose(&mut self, preferences: &Preferences, rng: &mut ChaCha8Rng) -> JointAction {
+    fn propose(
+        &mut self,
+        _tree: &SearchTree,
+        _node_id: NodeId,
+        _current_state: &GameState,
+        preferences: &Preferences,
+        rng: &mut ChaCha8Rng,
+    ) -> JointAction {
         let mut select_uniformly = false;
 
         // use uniform selection to rarely select unlikely joint actions
@@ -80,8 +91,23 @@ impl JointActionProposal for OrdinaryJointActionProposal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::{action::Direction, grid::Grid, state::Spawn};
     use crate::mcts::selection::PlayerPreferences;
     use rand::SeedableRng;
+    use std::sync::Arc;
+
+    fn fixture(n: usize) -> (GameState, SearchTree) {
+        let spawns = (0..n)
+            .map(|i| Spawn {
+                x: 2 * i + 1,
+                y: 1,
+                direction: Direction::East,
+            })
+            .collect();
+        let state = GameState::new(Arc::new(Grid::filled(2 * n + 2, 4, false)), spawns).unwrap();
+        let tree = SearchTree::new(&state);
+        (state, tree)
+    }
 
     fn prefs(probabilities: [f64; 3]) -> Option<PlayerPreferences> {
         Some(PlayerPreferences {
@@ -102,8 +128,9 @@ mod tests {
             let mut rng = ChaCha8Rng::seed_from_u64(42);
 
             let preferences = vec![prefs([1.0, 0.0, 0.0]), None, prefs([0.0, 1.0, 0.0]), None];
+            let (state, tree) = fixture(preferences.len());
 
-            let result = proposal.propose(&preferences, &mut rng);
+            let result = proposal.propose(&tree, tree.root, &state, &preferences, &mut rng);
 
             assert_eq!(
                 result,
@@ -124,10 +151,11 @@ mod tests {
                 prefs([0.0, 1.0, 0.0]),
                 prefs([0.0, 0.0, 1.0]),
             ];
+            let (state, tree) = fixture(preferences.len());
 
             for _ in 0..100 {
                 assert_eq!(
-                    proposal.propose(&preferences, &mut rng),
+                    proposal.propose(&tree, tree.root, &state, &preferences, &mut rng),
                     vec![
                         Some(Action::VALUES[0]),
                         Some(Action::VALUES[1]),
@@ -147,12 +175,13 @@ mod tests {
 
             let expected = [0.6, 0.3, 0.1];
             let preferences = vec![prefs(expected)];
+            let (state, tree) = fixture(preferences.len());
 
             let mut counts = [0usize; 3];
             let samples = 10_000;
 
             for _ in 0..samples {
-                let result = proposal.propose(&preferences, &mut rng);
+                let result = proposal.propose(&tree, tree.root, &state, &preferences, &mut rng);
                 let index = result[0].unwrap().value_index();
 
                 counts[index] += 1;
@@ -178,12 +207,13 @@ mod tests {
             let mut rng = ChaCha8Rng::seed_from_u64(42);
 
             let preferences = vec![prefs([1.0, 0.0, 0.0])];
+            let (state, tree) = fixture(preferences.len());
 
             let mut counts = [0usize; 3];
             let samples = 10_000;
 
             for _ in 0..samples {
-                let result = proposal.propose(&preferences, &mut rng);
+                let result = proposal.propose(&tree, tree.root, &state, &preferences, &mut rng);
                 let index = result[0].unwrap().value_index();
 
                 counts[index] += 1;
@@ -205,13 +235,14 @@ mod tests {
             let mut rng = ChaCha8Rng::seed_from_u64(42);
 
             let preferences = vec![prefs([1.0, 0.0, 0.0])];
+            let (state, tree) = fixture(preferences.len());
 
             let expected = [0.8, 0.1, 0.1];
             let mut counts = [0usize; 3];
             let samples = 10_000;
 
             for _ in 0..samples {
-                let result = proposal.propose(&preferences, &mut rng);
+                let result = proposal.propose(&tree, tree.root, &state, &preferences, &mut rng);
                 let index = result[0].unwrap().value_index();
 
                 counts[index] += 1;
@@ -237,12 +268,13 @@ mod tests {
             let mut rng = ChaCha8Rng::seed_from_u64(42);
 
             let preferences = vec![prefs([1.0, 0.0, 0.0]), prefs([1.0, 0.0, 0.0])];
+            let (state, tree) = fixture(preferences.len());
 
             let mut count = 0;
             let samples = 10_000;
 
             for _ in 0..samples {
-                let result = proposal.propose(&preferences, &mut rng);
+                let result = proposal.propose(&tree, tree.root, &state, &preferences, &mut rng);
 
                 if result[0] == Some(Action::VALUES[0]) && result[1] == Some(Action::VALUES[0]) {
                     count += 1;
@@ -266,14 +298,15 @@ mod tests {
             };
 
             let preferences = vec![prefs([0.6, 0.3, 0.1]), None, prefs([0.2, 0.3, 0.5])];
+            let (state, tree) = fixture(preferences.len());
 
             let mut rng1 = ChaCha8Rng::seed_from_u64(42);
             let mut rng2 = ChaCha8Rng::seed_from_u64(42);
 
             for _ in 0..100 {
                 assert_eq!(
-                    proposal1.propose(&preferences, &mut rng1),
-                    proposal2.propose(&preferences, &mut rng2)
+                    proposal1.propose(&tree, tree.root, &state, &preferences, &mut rng1),
+                    proposal2.propose(&tree, tree.root, &state, &preferences, &mut rng2)
                 );
             }
         }

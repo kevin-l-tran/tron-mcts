@@ -12,12 +12,12 @@ use crate::{
     },
 };
 
-pub struct FlatMonteCarloAgent<R = CutoffRollout<ChamberCapacityEvaluator, SafeRandomRolloutPolicy>>
+pub struct FlatMonteCarlo<R = CutoffRollout<ChamberCapacityEvaluator, SafeRandomRolloutPolicy>>
 {
     pub rollout_evaluator: R,
 }
 
-impl FlatMonteCarloAgent {
+impl FlatMonteCarlo {
     pub fn new() -> Self {
         Self {
             rollout_evaluator: CutoffRollout {
@@ -29,7 +29,7 @@ impl FlatMonteCarloAgent {
     }
 }
 
-impl<R: RolloutEvaluator> Agent for FlatMonteCarloAgent<R> {
+impl<R: RolloutEvaluator> Agent for FlatMonteCarlo<R> {
     fn select_action(
         &mut self,
         state: &GameState,
@@ -63,7 +63,7 @@ impl<R: RolloutEvaluator> Agent for FlatMonteCarloAgent<R> {
 
             // round-robin select player action
             let action = Action::VALUES[simulation_count % 3];
-            
+
             for (id, slot) in joint_action.iter_mut().enumerate() {
                 *slot = if id == player_id {
                     Some(action)
@@ -170,7 +170,7 @@ mod tests {
     fn balances_samples_and_selects_highest_mean_reward() {
         let state = state();
         let original = state.clone();
-        let mut agent = FlatMonteCarloAgent {
+        let mut agent = FlatMonteCarlo {
             rollout_evaluator: RecordingEvaluator::default(),
         };
         let mut ctx = context(SearchBudget::Simulations(12));
@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn partial_round_respects_simulation_budget() {
         let state = state();
-        let mut agent = FlatMonteCarloAgent {
+        let mut agent = FlatMonteCarlo {
             rollout_evaluator: RecordingEvaluator::default(),
         };
         let mut ctx = context(SearchBudget::Simulations(2));
@@ -206,7 +206,7 @@ mod tests {
             SearchBudget::Simulations(0),
             SearchBudget::Time(Duration::ZERO),
         ] {
-            let mut agent = FlatMonteCarloAgent {
+            let mut agent = FlatMonteCarlo {
                 rollout_evaluator: RecordingEvaluator::default(),
             };
             let mut ctx = context(budget);
@@ -226,7 +226,7 @@ mod tests {
     fn eliminated_player_does_not_search() {
         let mut state = state();
         state.players[0].eliminated_at = Some(0);
-        let mut agent = FlatMonteCarloAgent {
+        let mut agent = FlatMonteCarlo {
             rollout_evaluator: RecordingEvaluator::default(),
         };
         let mut ctx = context(SearchBudget::Simulations(10));

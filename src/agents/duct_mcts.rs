@@ -6,19 +6,16 @@ use crate::{
         controller::SearchController,
         evaluation::ChamberCapacityEvaluator,
         policies::{
-            adaptive::AdaptiveTreePolicy, duct::DuctTreePolicy,
-            prog_duct::ProgressiveDuctTreePolicy,
+            adaptive::AdaptiveTreePolicy, duct::DuctTreePolicy, ordinary::OrdinaryDuctTreePolicy,
         },
-        proposals::ordinary::OrdinaryJointActionProposal,
         rollout::CutoffRollout,
         rollout_policies::SafeRandomRolloutPolicy,
         selection::DecoupledUcb,
-        widening::ProgressiveWidening,
     },
 };
 
 pub struct DuctMctsAgent {
-    tree_policy: AdaptiveTreePolicy<DuctTreePolicy, ProgressiveDuctTreePolicy>,
+    tree_policy: AdaptiveTreePolicy<DuctTreePolicy, OrdinaryDuctTreePolicy>,
     rollout_evaluator: CutoffRollout<ChamberCapacityEvaluator, SafeRandomRolloutPolicy>,
 }
 
@@ -29,11 +26,7 @@ impl DuctMctsAgent {
             unrestricted_policy: DuctTreePolicy {
                 selection: DecoupledUcb::default(),
             },
-            restricted_policy: ProgressiveDuctTreePolicy {
-                selection: DecoupledUcb::default(),
-                widening: ProgressiveWidening::default(),
-                proposal: OrdinaryJointActionProposal::default(),
-            },
+            restricted_policy: OrdinaryDuctTreePolicy::default(),
         };
 
         let rollout_evaluator = CutoffRollout {
